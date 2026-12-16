@@ -35,6 +35,7 @@
 //! than delegated, and the tests decode what we wrote with `ssh-key` to prove
 //! the two agree.
 
+use ssh_key::encoding::Encode;
 use ssh_key::{Mpint, private::KeypairData, sha2::Digest, sha2::Sha256};
 use zeroize::Zeroizing;
 
@@ -221,8 +222,8 @@ fn ecdsa_der_to_ssh(der: &[u8]) -> Result<Vec<u8>> {
             // DER integers are signed; a negative r or s is not a signature.
             return Err(bad("negative integer"));
         }
-        let m = Mpint::from_positive_bytes(raw);
-        if m.as_bytes().is_empty() {
+        let m = Mpint::from_bytes(raw).map_err(|_| bad("integer too long"))?;
+        if m.is_zero() {
             // Zero is a valid mpint and not a valid signature component.
             return Err(bad("zero integer"));
         }
@@ -235,12 +236,14 @@ fn ecdsa_der_to_ssh(der: &[u8]) -> Result<Vec<u8>> {
         return Err(bad("trailing bytes after the two integers"));
     }
 
-    // `Mpint` has already applied SSH's sign-padding rule, so its bytes are
-    // exactly the `string` payload, written with this crate's own writer
-    // like the rest of the wire format.
-    let mut out = Writer::new();
-    out.write_string(r.as_bytes()).write_string(s.as_bytes());
-    Ok(out.into_bytes())
+    // `Mpint` encodes as SSH's `mpint`: the length, the zero byte that keeps
+    // a component with the high bit set from reading as negative, then the
+    // magnitude.
+    let mut out = Vec::new();
+    r.encode(&mut out)
+        .and_then(|()| s.encode(&mut out))
+        .map_err(|e| Error::Signing(format!("could not encode the ECDSA signature: {e}")))?;
+    Ok(out)
 }
 
 #[cfg(test)]

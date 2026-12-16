@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cosmic::app::context_drawer::{self, ContextDrawer};
 use cosmic::app::{Core, Task};
 use cosmic::iced::core::text::Wrapping;
 use cosmic::iced::keyboard::{Key, Modifiers, key::Physical};
@@ -553,7 +552,7 @@ impl App {
     fn lock_state(&mut self) {
         self.vault = None;
         self.screen = Screen::Locked;
-        self.core.window.show_context = false;
+        self.core.set_show_context(false);
         Exposed {
             selected: &mut self.selected,
             revealed: &mut self.revealed,
@@ -2129,7 +2128,7 @@ impl cosmic::Application for App {
         self.nav.activate(id);
         self.selected = None;
         self.conceal();
-        self.core.window.show_context = false;
+        self.core.set_show_context(false);
 
         // Read the integration state each time the screen is opened rather
         // than caching it for the session: the whole point is to notice when
@@ -2319,12 +2318,13 @@ impl cosmic::Application for App {
             Message::SearchChanged(v) => {
                 self.search = v;
                 self.selected = None;
+                self.core.set_show_context(false);
             }
 
             Message::Select(id) => {
                 self.selected = Some(id);
                 self.conceal();
-                self.core.window.show_context = true;
+                self.core.set_show_context(true);
             }
 
             Message::ToggleReveal(name) => {
@@ -2459,7 +2459,7 @@ impl cosmic::Application for App {
             }
 
             Message::CloseContext => {
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 self.selected = None;
                 self.conceal();
             }
@@ -2500,14 +2500,14 @@ impl cosmic::Application for App {
                     _ => ItemKind::Login,
                 };
                 self.editor = Some(Editor::new(kind));
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 return self.update_title();
             }
 
             Message::EditSelected => {
                 if let Some(item) = self.selected_item() {
                     self.editor = Some(Editor::from_item(item));
-                    self.core.window.show_context = false;
+                    self.core.set_show_context(false);
                     return self.update_title();
                 }
             }
@@ -2699,7 +2699,7 @@ impl cosmic::Application for App {
             Message::OpenImport => {
                 self.import = Some(import::Import::default());
                 self.selected = None;
-                self.core.window.show_context = false;
+                self.core.set_show_context(false);
                 return self.update_title();
             }
 
@@ -3009,7 +3009,7 @@ impl cosmic::Application for App {
                 };
                 if self.selected == Some(id) {
                     self.selected = None;
-                    self.core.window.show_context = false;
+                    self.core.set_show_context(false);
                 }
                 if let Some(label) = label.filter(|_| trashed) {
                     return Task::batch([saved, self.toast(fl!("toast-trashed", label = label))]);
@@ -3636,15 +3636,23 @@ impl cosmic::Application for App {
             .then_some(Message::Prompt(prompt::Message::Closed))
     }
 
-    fn context_drawer(&self) -> Option<ContextDrawer<'_, Self::Message>> {
-        if !self.core.window.show_context || self.editor.is_some() {
-            return None;
+    /// libcosmic asks for the drawer only while it is open or sliding shut,
+    /// and draws a disabled one as empty space in place of the whole window.
+    /// The item is usually gone by the time the drawer slides shut (closed,
+    /// deselected, locked) or the editor has taken over, so it slides shut
+    /// empty rather than disabled.
+    fn context_drawer(&self) -> widget::ContextDrawer<'_, Self::Message> {
+        let detail = self
+            .editor
+            .is_none()
+            .then(|| self.selected_item().zip(self.detail_view()))
+            .flatten();
+        match detail {
+            Some((item, detail)) => {
+                widget::context_drawer(detail, Message::CloseContext).title(item.label.clone())
+            }
+            None => widget::context_drawer(widget::space(), Message::CloseContext),
         }
-        let item = self.selected_item()?;
-        let title = item.label.clone();
-        Some(
-            context_drawer::context_drawer(self.detail_view()?, Message::CloseContext).title(title),
-        )
     }
 
     /// The menu bar.
@@ -3984,8 +3992,8 @@ impl cosmic::Application for App {
             // title included, which otherwise went on saying "Editing".
             self.editor = None;
             return self.update_title();
-        } else if self.core.window.show_context {
-            self.core.window.show_context = false;
+        } else if self.core.show_context() {
+            self.core.set_show_context(false);
             self.selected = None;
             self.conceal();
         }

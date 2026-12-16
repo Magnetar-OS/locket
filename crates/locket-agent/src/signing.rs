@@ -13,9 +13,9 @@
 //! signature is made with a blinding factor.
 //!
 //! The conversion is made here rather than through `ssh-key`'s `rsa` feature.
-//! That feature asks for an `rsa` feature (`sha2`) the crate dropped in
-//! 0.10.0-rc.20, so enabling it held `rsa` back at rc.19; it is also all the
-//! feature did for us.
+//! That feature asked for an `rsa` feature (`sha2`) the crate dropped in
+//! 0.10.0-rc.20, so enabling it held `rsa` back at rc.19 (ssh-key 0.7.0 no
+//! longer asks); it is also all the feature did for us.
 
 use getrandom::SysRng;
 use rsa::BoxedUint;
@@ -120,18 +120,13 @@ fn private_key(keypair: &RsaKeypair) -> Result<rsa::PrivateKey> {
             "the RSA key's components do not form a usable key: {why}"
         ))
     };
-    let uint = |component: &Mpint| {
-        component
-            .as_positive_bytes()
-            .map(BoxedUint::from_be_slice_vartime)
-            .ok_or_else(|| unusable(&"a component is negative"))
-    };
+    let uint = |component: &Mpint| BoxedUint::from_be_slice_vartime(component.as_bytes());
     let (public, private) = (keypair.public(), keypair.private());
     rsa::PrivateKey::from_components(
-        uint(public.n())?,
-        uint(public.e())?,
-        uint(private.d())?,
-        vec![uint(private.p())?, uint(private.q())?],
+        uint(public.n()),
+        uint(public.e()),
+        uint(private.d()),
+        vec![uint(private.p()), uint(private.q())],
     )
     .map_err(|e| unusable(&e))
 }
@@ -142,7 +137,7 @@ fn private_key(keypair: &RsaKeypair) -> Result<rsa::PrivateKey> {
 pub(crate) fn ssh_keypair(key: &rsa::PrivateKey) -> RsaKeypair {
     use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 
-    let mpint = |uint: &BoxedUint| Mpint::from_positive_bytes(&uint.to_be_bytes());
+    let mpint = |uint: &BoxedUint| Mpint::from_bytes(&uint.to_be_bytes()).expect("an mpint");
     let [p, q] = key.primes() else {
         panic!("a two-prime key")
     };
