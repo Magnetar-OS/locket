@@ -527,6 +527,9 @@ pub struct App {
     qr: Option<(String, widget::qr_code::Data)>,
     /// Name, version and links for the About section of Settings.
     about: widget::about::About,
+    /// libcosmic's nav state was switched off by `sync_nav`, not by the
+    /// user, and is switched back on when the sidebar returns.
+    nav_hidden: bool,
 }
 
 impl App {
@@ -573,6 +576,7 @@ impl App {
         }
         .forget();
         self.offer_unlock_factors();
+        self.sync_nav();
     }
 
     /// Start the unlock screen from the passphrase, offering whatever
@@ -2079,7 +2083,9 @@ impl cosmic::Application for App {
             prompt: None,
             qr: None,
             about: about(),
+            nav_hidden: false,
         };
+        app.sync_nav();
 
         // Focus the passphrase field, but not before the window exists.
         //
@@ -2122,6 +2128,10 @@ impl cosmic::Application for App {
         // commits to the form until you save or cancel.
         (self.screen == Screen::Browsing && self.editor.is_none() && self.import.is_none())
             .then_some(&self.nav)
+    }
+
+    fn on_window_resize(&mut self, _id: cosmic::iced::window::Id, _width: f32, _height: f32) {
+        self.sync_nav();
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Self::Message> {
@@ -4582,7 +4592,34 @@ impl App {
         Task::none()
     }
 
+    /// Keeps libcosmic's nav state in step with `nav_model`.
+    ///
+    /// libcosmic b3ce212 lays out and pads the nav slot whenever its own nav
+    /// state is on, even while `nav_model` is `None`: locked, editing or
+    /// importing, an empty 16px gutter left of the content. So the state goes
+    /// off with the sidebar and back on with it, but only when this turned it
+    /// off: a sidebar the user collapsed stays collapsed across a lock or an
+    /// edit. A condensed window is left alone on the way back, because an open
+    /// nav there covers the content; `on_window_resize` finishes it once the
+    /// window is wide again, and also catches a window that was condensed when
+    /// the sidebar went away.
+    ///
+    /// Called from `update_title` and `lock_state`, which every change of
+    /// screen, editor or import already goes through.
+    fn sync_nav(&mut self) {
+        if cosmic::Application::nav_model(self).is_none() {
+            if self.core.nav_bar_active() {
+                self.core.nav_bar_set_toggled(false);
+                self.nav_hidden = true;
+            }
+        } else if self.nav_hidden && !self.core.is_condensed() {
+            self.nav_hidden = false;
+            self.core.nav_bar_set_toggled(true);
+        }
+    }
+
     fn update_title(&mut self) -> Task<Message> {
+        self.sync_nav();
         // With the sidebar hidden during an edit, the title bar is the only
         // thing left saying where you are.
         let title = match self.screen {
@@ -5002,5 +5039,41 @@ mod tests {
         assert!(breach_check.is_none(), "the breach check kept running");
         assert!(autotype.is_none() && !wanted.load(Ordering::SeqCst));
         assert!(pending_delete.is_none() && pending_purge.is_none() && pending_forget.is_none());
+    }
+
+    /// libcosmic pads its nav slot whenever its own nav state is on, so that
+    /// state is off while the sidebar is hidden (locked, editing) and back on
+    /// after it, and a sidebar the user collapsed stays collapsed.
+    ///
+    /// The state is set directly rather than through messages that also close
+    /// the context drawer: that re-measures a `Core::default()` window, whose
+    /// width is 0, as condensed, and a condensed window is not restored.
+    #[test]
+    fn the_nav_state_follows_the_sidebar_and_keeps_a_collapse() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = <App as cosmic::Application>::init(
+            Core::default(),
+            Flags::new(dir.path().join("v.vault"), false),
+        );
+        assert_eq!(app.screen, Screen::Locked);
+        assert!(!app.core.nav_bar_active());
+
+        app.screen = Screen::Browsing;
+        let _ = app.update_title();
+        assert!(app.core.nav_bar_active());
+
+        app.editor = Some(Editor::new(ItemKind::Login));
+        let _ = app.update_title();
+        assert!(!app.core.nav_bar_active());
+        let _ = cosmic::Application::on_escape(&mut app);
+        assert!(app.editor.is_none());
+        assert!(app.core.nav_bar_active());
+
+        app.core.nav_bar_toggle();
+        app.screen = Screen::Locked;
+        let _ = app.update_title();
+        app.screen = Screen::Browsing;
+        let _ = app.update_title();
+        assert!(!app.core.nav_bar_active());
     }
 }
