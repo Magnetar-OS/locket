@@ -253,10 +253,7 @@ impl Totp {
         // label is what older apps display, the parameter is what current ones
         // read, and the Key Uri Format asks for both.
         let mut query = url::form_urlencoded::Serializer::new(String::new());
-        query.append_pair(
-            "secret",
-            &base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &self.secret),
-        );
+        query.append_pair("secret", &base32::RFC4648_NOPAD.encode(&self.secret));
         if let Some(issuer) = &self.issuer {
             query.append_pair("issuer", issuer);
         }
@@ -326,8 +323,19 @@ fn decode_base32(input: &str) -> Result<Vec<u8>> {
     // Padding carries no bits, and the unpadded alphabet rejects `=` outright,
     // so a correctly padded secret is decoded as if it had none.
     let cleaned = cleaned.trim_end_matches('=');
-    base32::decode(base32::Alphabet::Rfc4648 { padding: false }, cleaned)
-        .ok_or_else(|| Error::Totp("secret is not valid base32".into()))
+    // Some sites cut a random string to length, which leaves a last character
+    // that completes no byte, or bits past the last whole one. Every
+    // authenticator ignores both; base32 calls them errors. Filling the last
+    // group with `A`, which is zero, gives it nothing to object to.
+    let mut filled = zeroize::Zeroizing::new(cleaned.to_owned());
+    while filled.len() % 8 != 0 {
+        filled.push('A');
+    }
+    let mut secret = base32::RFC4648_NOPAD
+        .decode(&filled)
+        .map_err(|_| Error::Totp("secret is not valid base32".into()))?;
+    secret.truncate(cleaned.len() * 5 / 8);
+    Ok(secret)
 }
 
 // SHA-1 appears here only because RFC 6238's default — and therefore
@@ -457,11 +465,22 @@ mod tests {
         assert_eq!(Totp::parse(uri).unwrap().secret, b"Hello!");
     }
 
+    // What a site prints after cutting a random string to length: a last
+    // character with bits to spare, or one that completes no byte.
+    #[test]
+    fn a_secret_cut_to_length_still_decodes() {
+        assert_eq!(Totp::parse("JBSWY3DPEF").unwrap().secret, b"Hello!");
+        assert_eq!(Totp::parse("JBSWY3DPE").unwrap().secret, b"Hello");
+        assert_eq!(Totp::parse("JBSWY3DPEE2").unwrap().secret, b"Hello!");
+    }
+
     #[test]
     fn rejects_hotp_and_bad_input() {
         assert!(Totp::parse("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP").is_err());
         assert!(Totp::parse("otpauth://totp/x?issuer=nope").is_err());
         assert!(Totp::parse("!!!not base32!!!").is_err());
+        assert!(Totp::parse("JBSWY3DP1").is_err());
+        assert!(Totp::parse("JBSWY3D\u{e9}").is_err());
     }
 
     #[test]

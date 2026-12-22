@@ -48,12 +48,12 @@ locket-fido = { path = "crates/locket-fido", version = "3.2.7" }
 locket-tpm = { path = "crates/locket-tpm", version = "3.2.7" }
 
 # --- Async / IPC -----------------------------------------------------------
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs", "signal", "process"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs", "signal", "process"] }
 futures-util = "0.3"
 # zbus 6 put its macros behind features: `proxy` for `#[proxy]`, `service`
 # for `#[interface]`. Without them a crate builds only beside libcosmic,
 # whose own zbus turns them on.
-zbus = { version = "6.6", default-features = false, features = ["tokio", "proxy", "service"] }
+zbus = { version = "6.8", default-features = false, features = ["tokio", "proxy", "service"] }
 
 # --- Crypto ----------------------------------------------------------------
 # One RustCrypto generation throughout (digest 0.11 / cipher 0.5 / aead 0.6 /
@@ -73,7 +73,7 @@ hkdf = "0.13"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 num-bigint = "0.5"
-base32 = "0.5"
+base32 = "1.0"
 base64ct = { version = "1.8", features = ["alloc"] }
 # Password strength estimation for the health report. Pure computation, no
 # I/O, so it is allowed into locket-core (behind its `health` feature).

@@ -8,7 +8,8 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 - The SSH agent is built on ssh-key 0.7.0, the stable release, in place of a
   release candidate pinned exactly. KeePass import is built on keepass 0.18.
-  Built on cosmic-ext-widgets 1.3.4 and zbus 6.6.
+  Built on cosmic-ext-widgets 1.3.4 and zbus 6.8, and TOTP secrets
+  are read with base32 1.0.
 
 ## [3.2.7] - 2026-11-28
 
