@@ -6,6 +6,7 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 ### Changed
 
+- Rebuilt against the current COSMIC libraries (libcosmic `19129b6`).
 - The SSH agent is built on ssh-key 0.7.0, the stable release, in place of a
   release candidate pinned exactly. KeePass import is built on keepass 0.18.
   Built on cosmic-ext-widgets 1.3.4 and zbus 6.8, and TOTP secrets
