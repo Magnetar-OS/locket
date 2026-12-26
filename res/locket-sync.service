@@ -12,7 +12,9 @@ ExecStart=/usr/bin/locket-cli sync run
 # comes back to locketd. It never holds the vault's key.
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
+# Not strict: it writes its settings, and the vault on a machine without one,
+# under $HOME.
+ProtectSystem=full
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

@@ -32,7 +32,9 @@ own.
 
 Every password, saved login and passkey is asked about in a dialog of Locket's
 own, one at a time, and no answer is a no. The vault locks after 15 minutes
-without use, when the Mac sleeps, and with the screen.
+without use, when the Mac sleeps, and with the screen. The last two have not been
+tested; [SECURITY.md](../SECURITY.md#what-has-and-has-not-been-verified) lists
+what has.
 
 The app syncs every minute, on unlocking, and with **Sync Now**. It merges the
 `.sync-conflict` files Syncthing leaves beside the vault.

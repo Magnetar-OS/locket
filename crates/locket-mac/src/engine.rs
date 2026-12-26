@@ -554,6 +554,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sync_is_not_a_use() {
+        let s = setup(None);
+        let copy = Vault::read_copy(s.engine.path()).unwrap();
+        let idle = Duration::from_millis(40);
+        std::thread::sleep(idle);
+        assert_eq!(s.engine.reconcile(&copy).unwrap(), Some(false));
+        s.engine.tick(idle).unwrap();
+        assert_eq!(s.engine.reconcile(&copy).unwrap(), None, "it locked");
+    }
+
+    #[test]
     fn a_vault_nobody_uses_locks() {
         let s = setup(Some(0));
         s.engine.tick(IDLE_LIMIT).unwrap();

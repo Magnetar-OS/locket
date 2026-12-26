@@ -70,6 +70,16 @@ Flatpak through `xdg-desktop-portal`, OpenSSH, `pamtester`, a real TPM for
 enrolment and `swtpm` for unlocking — and covered by the test suite. See the Verified section of the README, which says
 in each case what was actually run.
 
+Sync was run between a Linux machine and a Mac, through the server under
+`wrangler dev`: a passkey and a password made on either were used in Chrome on
+the other. The Mac app's dialogs were pressed by its tests, and Chrome and
+Firefox were driven against it.
+
+**Not verified on the Mac:** locking on sleep and with the screen, opening at
+login, and the menu itself, Set Up Sync and Set Up Browsers included. The code
+is there and nobody has watched it work. **Not verified for sync:** the server
+on Cloudflare itself.
+
 **Not verified:** anything involving a FIDO2 token on hardware. The code paths
 exist and are unit-tested against a software stand-in; no physical token has
 ever been attached, which is why a security-key factor cannot be added from

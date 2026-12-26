@@ -167,7 +167,13 @@ mod tests {
             open.add_item_default(Item::new(ItemKind::Login, "new").with_secret("x"));
             open.save().unwrap();
         }
+        // Two seconds, because the idle clock counts whole ones.
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         assert_eq!(reconcile(&manager, &vault, &old).await, Ok(Some(true)));
+        assert!(
+            daemon.state.lock().await.idle_seconds() >= 1,
+            "a sync on a timer must not keep the vault from locking"
+        );
         assert!(
             reconcile(&manager, &fork, &old).await.is_err(),
             "another file"

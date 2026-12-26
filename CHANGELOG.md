@@ -8,8 +8,7 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 - A menu bar app for macOS. It unlocks a vault, and with the browser extension
   fills and saves logins and makes and uses passkeys, each allowed in its own
-  dialog. It locks after 15 minutes unused, on sleep and with the screen. Built
-  from source with `macos/build-app.sh`; there is no signed download.
+  dialog. It locks after 15 minutes unused. Built from source with `macos/build-app.sh`; there is no signed download.
 - Sync between machines through a server you run yourself: a Cloudflare Worker
   in `sync-server/` that keeps the sealed vault file in R2. Off until you run
   `locket-cli sync login`, or choose Set Up Sync on a Mac. Two machines that
