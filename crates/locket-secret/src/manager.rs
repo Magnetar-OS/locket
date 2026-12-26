@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use locket_core::{
-    Vault,
+    Item, Vault,
     crypto::SymKey,
     slots::{RawKeyOpener, SlotKind},
 };
@@ -29,20 +29,147 @@ use tokio::sync::Mutex;
 use zbus::object_server::SignalEmitter;
 use zbus::{ObjectServer, fdo, interface};
 
+use crate::frontend::{self, CONFIRM_TIMEOUT, Question};
+use crate::passkey::{Assertion, CreateRequest, GetRequest, Outcome, Passkey, Registration};
 use crate::service::{LockReason, PromptRequest, ServiceState, SharedState, sync_objects};
 
 pub const MANAGER_PATH: &str = "/org/locket/Manager";
+
+/// How a question about a passkey reaches the person, and which of its
+/// choices they allowed.
+pub type Chooser = Arc<
+    dyn Fn(Question) -> std::pin::Pin<Box<dyn Future<Output = Option<usize>> + Send>> + Send + Sync,
+>;
 
 pub struct Manager {
     pub state: SharedState,
     /// Retained across lock/unlock: once the vault is dropped there is nothing
     /// left to tell us which file to reopen.
     pub vault_path: PathBuf,
+    /// Behind a lock so that one such question is up at a time: a page can
+    /// ask as often as it likes, and a second dialog under the first is one
+    /// answered by accident.
+    chooser: Mutex<Chooser>,
 }
 
 impl Manager {
     pub fn new(state: SharedState, vault_path: PathBuf) -> Self {
-        Self { state, vault_path }
+        Self::with_chooser(
+            state,
+            vault_path,
+            Arc::new(|question| {
+                Box::pin(async move { frontend::choose(&question, CONFIRM_TIMEOUT).await })
+            }),
+        )
+    }
+
+    /// A manager that puts its questions to `chooser` instead of locket's
+    /// dialog.
+    pub fn with_chooser(state: SharedState, vault_path: PathBuf, chooser: Chooser) -> Self {
+        Self {
+            state,
+            vault_path,
+            chooser: Mutex::new(chooser),
+        }
+    }
+
+    /// Make a passkey, once the person agrees. `Err` is every other ending.
+    async fn register_passkey(
+        &self,
+        request: CreateRequest,
+        server: &ObjectServer,
+    ) -> Result<Outcome, Outcome> {
+        let registration = Registration::new(request)?;
+        if self.state.lock().await.is_locked() {
+            return Err(Outcome::Locked);
+        }
+        let question = Question::PasskeyCreate {
+            site: registration.site.rp_id.clone(),
+            account: registration.account().to_owned(),
+        };
+        self.choose(question).await?;
+
+        let outcome = {
+            let mut state = self.state.lock().await;
+            // The vault may have locked behind the dialog.
+            let vault = state.vault_mut().map_err(failed)?;
+            // Only after the yes: told sooner, a page could ask which accounts
+            // this vault holds without anybody noticing.
+            if passkeys(vault).any(|(_, p)| registration.excludes(&p)) {
+                return Err(Outcome::Excluded);
+            }
+            let replaced = passkeys(vault)
+                .find(|(_, p)| registration.replaces(p))
+                .map(|(item, _)| item.id);
+            let (item, outcome) = registration.finish().map_err(Outcome::invalid)?;
+            match replaced {
+                // An edit, so the key it replaces is in the item's history.
+                Some(id) => vault
+                    .edit_item(id, |existing| {
+                        existing.attributes.extend(item.attributes);
+                        for field in item.fields {
+                            existing.set_field(field);
+                        }
+                    })
+                    .map_err(failed)?,
+                None => {
+                    vault.add_item_default(item);
+                }
+            }
+            state.persist().map_err(failed)?;
+            outcome
+        };
+        // Stored by now, so a tree that would not refresh is not a failure to
+        // report to the site.
+        if let Err(e) = sync_objects(server, &self.state).await {
+            tracing::warn!("could not publish the new passkey: {e}");
+        }
+        Ok(outcome)
+    }
+
+    /// Sign in with a passkey, once the person picks one.
+    async fn assert_passkey(&self, request: GetRequest) -> Result<Outcome, Outcome> {
+        let assertion = Assertion::new(request)?;
+        let (ids, accounts): (Vec<_>, Vec<_>) = {
+            let state = self.state.lock().await;
+            let vault = state.vault.as_ref().ok_or(Outcome::Locked)?;
+            let mut found: Vec<_> = passkeys(vault)
+                .filter(|(_, p)| assertion.accepts(p))
+                .map(|(item, _)| item)
+                .collect();
+            found.sort_by_key(|item| std::cmp::Reverse(item.modified));
+            found
+                .into_iter()
+                .map(|item| (item.id, item.subtitle().to_owned()))
+                .unzip()
+        };
+        if ids.is_empty() {
+            return Err(Outcome::NoMatch);
+        }
+        let question = Question::PasskeyUse {
+            site: assertion.site.rp_id.clone(),
+            accounts,
+        };
+        let choice = self.choose(question).await?;
+        let id = *ids.get(choice).ok_or(Outcome::Refused)?;
+
+        let state = self.state.lock().await;
+        state.touch();
+        let vault = state.vault.as_ref().ok_or(Outcome::Locked)?;
+        let passkey = vault
+            .item(id)
+            .and_then(Passkey::of)
+            .filter(|p| assertion.accepts(p))
+            .ok_or(Outcome::NoMatch)?;
+        assertion.sign(&passkey).map_err(Outcome::invalid)
+    }
+
+    async fn choose(&self, question: Question) -> Result<usize, Outcome> {
+        let Ok(chooser) = self.chooser.try_lock() else {
+            tracing::info!("refused a request while another is being answered");
+            return Err(Outcome::Refused);
+        };
+        chooser(question).await.ok_or(Outcome::Refused)
     }
 
     /// Open the vault with `open` and publish its objects, unless it is open
@@ -83,6 +210,30 @@ impl Manager {
         tracing::info!("vault unlocked over org.locket.Manager1 with {with}");
         Ok(true)
     }
+}
+
+/// Every passkey in the vault, with the item holding it.
+fn passkeys(vault: &Vault) -> impl Iterator<Item = (&Item, Passkey<'_>)> {
+    vault
+        .data()
+        .all_items()
+        .filter_map(|(_, item)| Some((item, Passkey::of(item)?)))
+}
+
+fn failed(error: impl Into<crate::Error>) -> Outcome {
+    match error.into() {
+        crate::Error::Locked => Outcome::Locked,
+        e => Outcome::invalid(e.to_string()),
+    }
+}
+
+fn answer(outcome: Result<Outcome, Outcome>) -> fdo::Result<String> {
+    let outcome = outcome.unwrap_or_else(|ending| ending);
+    serde_json::to_string(&outcome).map_err(|e| fdo::Error::Failed(e.to_string()))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(request: &str) -> fdo::Result<T> {
+    serde_json::from_str(request).map_err(|e| fdo::Error::InvalidArgs(e.to_string()))
 }
 
 #[interface(name = "org.locket.Manager1")]
@@ -214,6 +365,24 @@ impl Manager {
             .await
             .map_err(fdo::Error::from)?;
         Ok(reloaded)
+    }
+
+    /// Make a passkey for a site: [`CreateRequest`] in, [`Outcome`] out, both
+    /// as JSON.
+    ///
+    /// Asks the person first, in locket's own dialog, whoever is calling.
+    async fn create_passkey(
+        &self,
+        request: String,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> fdo::Result<String> {
+        answer(self.register_passkey(parse(&request)?, server).await)
+    }
+
+    /// Sign in to a site with a passkey: [`GetRequest`] in, [`Outcome`] out,
+    /// both as JSON. Asks first, like [`Manager::create_passkey`].
+    async fn use_passkey(&self, request: String) -> fdo::Result<String> {
+        answer(self.assert_passkey(parse(&request)?).await)
     }
 
     #[zbus(property)]

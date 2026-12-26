@@ -59,6 +59,8 @@ pub enum Category {
     All,
     Favorites,
     Kind(ItemKind),
+    /// Logins that are a passkey rather than a password.
+    Passkeys,
     /// Soft-deleted items, restorable until purged.
     Trash,
     /// The password health report: weak, reused, old, expiring.
@@ -74,6 +76,7 @@ impl Category {
         match self {
             Category::All => fl!("category-all"),
             Category::Favorites => fl!("category-favorites"),
+            Category::Passkeys => fl!("category-passkeys"),
             Category::Trash => fl!("category-trash"),
             Category::Health => fl!("category-health"),
             Category::Security => fl!("category-security"),
@@ -88,6 +91,7 @@ impl Category {
         match self {
             Category::All => "view-grid-symbolic",
             Category::Favorites => "starred-symbolic",
+            Category::Passkeys => "channel-secure-symbolic",
             Category::Trash => "user-trash-symbolic",
             Category::Health => "emblem-default-symbolic",
             Category::Security => "security-high-symbolic",
@@ -103,7 +107,8 @@ impl Category {
             // None of these screens list live items: Trash and Health draw
             // their own lists rather than filtering this one.
             Category::Trash | Category::Health | Category::Security | Category::Settings => false,
-            Category::Kind(k) => item.kind == k,
+            Category::Passkeys => item.is_passkey(),
+            Category::Kind(k) => item.kind == k && !item.is_passkey(),
         }
     }
 }
@@ -1740,7 +1745,11 @@ impl App {
                 .push(
                     widget::column::with_capacity(2)
                         .push(widget::text::title4(item.label.clone()))
-                        .push(widget::text::caption(labels::kind(item.kind))),
+                        .push(widget::text::caption(if item.is_passkey() {
+                            fl!("kind-passkey")
+                        } else {
+                            labels::kind(item.kind)
+                        })),
                 ),
         );
 
@@ -2013,6 +2022,7 @@ impl cosmic::Application for App {
             Category::All,
             Category::Favorites,
             Category::Kind(ItemKind::Login),
+            Category::Passkeys,
             Category::Kind(ItemKind::Note),
             Category::Kind(ItemKind::SshKey),
             Category::Kind(ItemKind::ApiToken),
@@ -4661,6 +4671,23 @@ pub const FIELD_ORDER: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A passkey is stored as a login, and is listed as a passkey only.
+    #[test]
+    fn a_passkey_is_not_listed_among_the_logins() {
+        let login = Item::new(ItemKind::Login, "GitHub").with_secret("x");
+        let passkey =
+            Item::new(ItemKind::Login, "github.com").with_field(locket_core::model::Field::new(
+                field_names::PASSKEY_PRIVATE_KEY,
+                FieldKind::PrivateKey,
+                "key",
+            ));
+        let logins = Category::Kind(ItemKind::Login);
+        assert!(logins.matches(&login) && !Category::Passkeys.matches(&login));
+        assert!(Category::Passkeys.matches(&passkey) && !logins.matches(&passkey));
+        assert!(Category::All.matches(&passkey));
+        assert!(FieldKind::PrivateKey.is_sensitive(), "shown in clear");
+    }
 
     /// The window polls the vault file every few seconds while it is open. If
     /// that counted as somebody being there, the idle lock could never fire.

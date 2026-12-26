@@ -26,7 +26,7 @@
     <ul>
       <li>Importers for browser and password-manager exports, KeePass, pass, project .env files, SSH keys, cloud CLI credentials and authenticator exports</li>
       <li>Unlock with a TPM-sealed key or a FIDO2 security key, in addition to a passphrase — never instead of one</li>
-      <li>A panel indicator showing lock state, and a browser extension that fills on an explicit click</li>
+      <li>A panel indicator showing lock state, and a browser extension that fills on an explicit click and signs in with passkeys</li>
       <li>Unlock at login through PAM, when the login password is also the vault passphrase</li>
     </ul>
   </description>

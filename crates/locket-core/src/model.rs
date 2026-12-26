@@ -262,6 +262,11 @@ pub mod attr {
     /// Namespaced so it cannot collide with an application's own attributes,
     /// which are otherwise passed through verbatim as the search index.
     pub const SECRET_ENCODING: &str = "locket:secret-encoding";
+
+    /// Marks an item that is a passkey, for Secret Service clients that would
+    /// otherwise take it for a login with an empty password. Holds the
+    /// credential id. The credential itself is in the item's fields.
+    pub const PASSKEY: &str = "locket:passkey";
 }
 
 /// The only value [`attr::SECRET_ENCODING`] ever takes.
@@ -287,6 +292,13 @@ pub mod field_names {
     pub const REFRESH_TOKEN: &str = "refresh-token";
     pub const ACCESS_TOKEN: &str = "access-token";
     pub const TOKEN_ENDPOINT: &str = "token-endpoint";
+    /// The domain a passkey belongs to: WebAuthn's relying party id.
+    pub const PASSKEY_SITE: &str = "passkey-site";
+    pub const PASSKEY_CREDENTIAL_ID: &str = "passkey-credential-id";
+    /// The site's own opaque id for the account.
+    pub const PASSKEY_USER_HANDLE: &str = "passkey-user-handle";
+    /// PKCS#8 PEM.
+    pub const PASSKEY_PRIVATE_KEY: &str = "passkey-private-key";
 }
 
 /// Items locket keeps for its own use, marked by an attribute.
@@ -456,6 +468,12 @@ impl Item {
     pub fn remove_field(&mut self, name: &str) {
         self.fields.retain(|f| f.name != name);
         self.modified = now();
+    }
+
+    /// Whether this item is a passkey. Judged by the key itself, which only
+    /// locket can put in the vault, and not by [`attr::PASSKEY`].
+    pub fn is_passkey(&self) -> bool {
+        self.field(field_names::PASSKEY_PRIVATE_KEY).is_some()
     }
 
     /// The subtitle shown under the label in list views.

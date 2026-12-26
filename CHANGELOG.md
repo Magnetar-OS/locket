@@ -10,6 +10,16 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
   items, and Enter copies the password, which leaves the clipboard after the
   time set in the window. A locked vault shows one "Unlock Locket" row. Needs
   `wl-clipboard`.
+- Passkeys. With the browser extension, a site's request to create a passkey
+  or to sign in with one is answered from the vault, after a Locket dialog
+  that names the site and the account. Anything Locket does not answer goes to
+  the browser or a security key as before. They have their own category in the
+  window. Releases up to 3.2.9 can open a vault that holds passkeys, but
+  show them as ordinary logins.
+
+### Changed
+
+- The browser extension needs Chrome 111 or Firefox 128 (was Firefox 115).
 
 ## [3.2.9] - 2026-12-26
 

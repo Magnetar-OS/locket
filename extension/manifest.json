@@ -9,6 +9,7 @@
     "scripting",
     "storage"
   ],
+  "minimum_chrome_version": "111",
   "background": {
     "service_worker": "background.js"
   },
@@ -17,6 +18,17 @@
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["passkey-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["passkey-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "action": {

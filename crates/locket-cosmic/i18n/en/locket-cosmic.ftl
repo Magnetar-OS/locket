@@ -134,6 +134,7 @@ about-report-issue = Report an issue
 # because that only ever worked in English.
 
 kind-login = Login
+kind-passkey = Passkey
 kind-note = Secure Note
 kind-card = Payment Card
 kind-identity = Identity
@@ -338,6 +339,7 @@ prompt-refused-daemon = locketd did not unlock with it.
 
 category-all = All Items
 category-favorites = Favorites
+category-passkeys = Passkeys
 category-trash = Trash
 category-health = Health
 category-security = Security
@@ -490,6 +492,11 @@ dialog-ssh-title = Allow this SSH signature?
 dialog-ssh-body = Something on this machine is asking to authenticate with “{ $key }”. This key is set to ask every time, so nothing happens unless you allow it.
 dialog-fill-title = Fill this password?
 dialog-fill-body = The browser extension wants the password of “{ $entry }” to type into a page on { $site }. Nothing is handed over unless you allow it.
+dialog-passkey-create-title = Create a passkey?
+dialog-passkey-create-body = { $site } wants to create a passkey for “{ $account }”. It will be kept in your vault. Refuse to use your browser or a security key instead.
+dialog-passkey-use-title = Sign in with a passkey?
+dialog-passkey-use-body = { $site } wants to sign you in as “{ $account }” with the passkey in your vault. Nothing is sent unless you allow it.
+dialog-passkey-choose-body = { $site } wants to sign you in with a passkey in your vault. Choose the account. Nothing is sent unless you allow it.
 dialog-allow-once = Allow once
 dialog-refuse = Refuse
 dialog-delete-title = Move to the trash?

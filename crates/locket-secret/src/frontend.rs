@@ -51,6 +51,10 @@ pub const ALLOW: &str = "allow\n";
 pub const CONFIRM_SIGNING_FLAG: &str = "--confirm-signing";
 /// The flag that asks the frontend about one browser fill.
 pub const CONFIRM_FILL_FLAG: &str = "--confirm-fill";
+/// The flag that asks the frontend about making a passkey.
+pub const CONFIRM_PASSKEY_CREATE_FLAG: &str = "--confirm-passkey-create";
+/// The flag that asks the frontend about signing in with a passkey.
+pub const CONFIRM_PASSKEY_USE_FLAG: &str = "--confirm-passkey-use";
 
 /// One use of a secret that needs a person's yes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +64,11 @@ pub enum Question {
     /// Hand the password of the entry labelled `entry` to the browser, to type
     /// into a page on `site`.
     Fill { site: String, entry: String },
+    /// Make a passkey for this account on `site` and keep it in the vault.
+    PasskeyCreate { site: String, account: String },
+    /// Sign in to `site` with the passkey of one of these accounts. The answer
+    /// says which.
+    PasskeyUse { site: String, accounts: Vec<String> },
 }
 
 impl Question {
@@ -70,28 +79,54 @@ impl Question {
             Question::Fill { site, entry } => {
                 vec![CONFIRM_FILL_FLAG.into(), site.into(), entry.into()]
             }
+            Question::PasskeyCreate { site, account } => vec![
+                CONFIRM_PASSKEY_CREATE_FLAG.into(),
+                site.into(),
+                account.into(),
+            ],
+            Question::PasskeyUse { site, accounts } => {
+                [CONFIRM_PASSKEY_USE_FLAG.into(), site.into()]
+                    .into_iter()
+                    .chain(accounts.iter().map(Into::into))
+                    .collect()
+            }
         }
     }
 }
 
-/// Ask the person at the keyboard, and wait for the answer.
+/// What the dialog writes to allow the choice numbered `choice`. The first,
+/// and only one most questions have, is [`ALLOW`].
+pub fn allow_line(choice: usize) -> String {
+    match choice {
+        0 => ALLOW.to_owned(),
+        n => format!("allow {n}\n"),
+    }
+}
+
+/// Ask a yes-or-no question. See [`choose`].
+pub async fn ask(question: &Question, timeout: Duration) -> bool {
+    choose(question, timeout).await == Some(0)
+}
+
+/// Ask the person at the keyboard, and wait for the answer: which of the
+/// question's choices they allowed, or `None` for no.
 ///
 /// Fails closed on every path that is not an explicit yes: no graphical
 /// session, a frontend that cannot be started, no answer within `timeout`.
-pub async fn ask(question: &Question, timeout: Duration) -> bool {
+pub async fn choose(question: &Question, timeout: Duration) -> Option<usize> {
     // A request from an `ssh` in a script, on a machine with no screen, is
     // refused at once rather than made to wait out a dialog nobody can see.
     if !has_display() {
         tracing::info!("no graphical session to ask in; refusing {question:?}");
-        return false;
+        return None;
     }
     let (command, name) = frontend_command(Mode::Confirm(question), launcher(), timeout);
     tracing::info!("asking through {name}: {question:?}");
     run_confirmation(command, timeout).await
 }
 
-/// Run a confirmation dialog and read its answer. See [`ask`].
-async fn run_confirmation(command: std::process::Command, timeout: Duration) -> bool {
+/// Run a confirmation dialog and read its answer. See [`choose`].
+async fn run_confirmation(command: std::process::Command, timeout: Duration) -> Option<usize> {
     let mut command = tokio::process::Command::from(command);
     command
         .stdin(Stdio::null())
@@ -104,25 +139,34 @@ async fn run_confirmation(command: std::process::Command, timeout: Duration) -> 
         Ok(child) => child,
         Err(e) => {
             tracing::warn!("could not start the confirmation dialog: {e}");
-            return false;
+            return None;
         }
     };
     match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(Ok(output)) => is_allowed(output.status, &output.stdout),
+        Ok(Ok(output)) => allowed(output.status, &output.stdout),
         Ok(Err(e)) => {
             tracing::warn!("the confirmation dialog failed: {e}");
-            false
+            None
         }
         Err(_) => {
             tracing::info!("confirmation timed out after {timeout:?}; refusing");
-            false
+            None
         }
     }
 }
 
-/// Whether a finished dialog said yes: a clean exit *and* exactly [`ALLOW`].
-fn is_allowed(status: std::process::ExitStatus, stdout: &[u8]) -> bool {
-    status.success() && stdout == ALLOW.as_bytes()
+/// What a finished dialog allowed: a clean exit *and* exactly one
+/// [`allow_line`].
+fn allowed(status: std::process::ExitStatus, stdout: &[u8]) -> Option<usize> {
+    if !status.success() {
+        return None;
+    }
+    let text = std::str::from_utf8(stdout).ok()?;
+    let choice = match text.strip_prefix("allow ") {
+        Some(number) => number.trim_end().parse().ok()?,
+        None => 0,
+    };
+    (text == allow_line(choice)).then_some(choice)
 }
 
 /// Start the GUI so somebody can answer an unlock prompt.
@@ -325,16 +369,43 @@ mod tests {
     #[tokio::test]
     async fn only_the_allow_line_and_a_clean_exit_is_a_yes() {
         let timeout = Duration::from_secs(10);
-        assert!(run_confirmation(shell("printf 'allow\\n'"), timeout).await);
+        assert_eq!(
+            run_confirmation(shell("printf 'allow\\n'"), timeout).await,
+            Some(0)
+        );
+        assert_eq!(
+            run_confirmation(shell("printf 'allow 2\\n'"), timeout).await,
+            Some(2)
+        );
+        for almost in [
+            "allow 0\\n",
+            "allow  2\\n",
+            "allow 2",
+            "allow +2\\n",
+            "allow x\\n",
+        ] {
+            let script = format!("printf '{almost}'");
+            assert_eq!(run_confirmation(shell(&script), timeout).await, None);
+        }
         // A frontend that exits cleanly without answering — too old to know
         // the flag, or a single-instance hand-off to a running window — has
         // not said yes.
-        assert!(!run_confirmation(shell("exit 0"), timeout).await);
-        assert!(!run_confirmation(shell("printf 'allow\\n'; exit 1"), timeout).await);
-        // Logging to stdout around the answer is not the answer.
-        assert!(!run_confirmation(shell("echo starting; printf 'allow\\n'"), timeout).await);
+        assert!(run_confirmation(shell("exit 0"), timeout).await.is_none());
         assert!(
-            !run_confirmation(std::process::Command::new("/nonexistent/locket"), timeout).await
+            run_confirmation(shell("printf 'allow\\n'; exit 1"), timeout)
+                .await
+                .is_none()
+        );
+        // Logging to stdout around the answer is not the answer.
+        assert!(
+            run_confirmation(shell("echo starting; printf 'allow\\n'"), timeout)
+                .await
+                .is_none()
+        );
+        assert!(
+            run_confirmation(std::process::Command::new("/nonexistent/locket"), timeout)
+                .await
+                .is_none()
         );
     }
 
@@ -346,7 +417,11 @@ mod tests {
         let marker = dir.path().join("still-running");
         let script = format!("sleep 5; touch '{}'", marker.display());
         let started = std::time::Instant::now();
-        assert!(!run_confirmation(shell(&script), Duration::from_millis(300)).await);
+        assert!(
+            run_confirmation(shell(&script), Duration::from_millis(300))
+                .await
+                .is_none()
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
         std::thread::sleep(Duration::from_secs(6));
         assert!(!marker.exists(), "the timed-out dialog was left running");

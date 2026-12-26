@@ -30,6 +30,11 @@ cbc.workspace = true
 num-bigint.workspace = true
 chacha20poly1305.workspace = true
 uuid.workspace = true
+serde_json.workspace = true
+base64ct.workspace = true
+url.workspace = true
+p256.workspace = true
+psl.workspace = true
 tempfile = { version = "3", optional = true }
 
 [features]
@@ -39,6 +44,8 @@ tempfile = { version = "3", optional = true }
 test-bus = ["dep:tempfile"]
 
 [dev-dependencies]
+# Reads back the CBOR a passkey registration is made of.
+ciborium = "0.2"
 # Enables `test-bus` for this crate's own tests.
 locket-secret = { path = ".", features = ["test-bus"] }
 tempfile = "3"

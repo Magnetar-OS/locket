@@ -12,6 +12,7 @@
 mod protocol;
 
 use locket_secret::frontend::{self, Question};
+use locket_secret::passkey::{CreateRequest, GetRequest};
 use protocol::{Match, Request, Response};
 use zbus::OwnedObjectPath;
 
@@ -134,6 +135,10 @@ impl<P: Presence> Host<P> {
                 continue;
             };
             let attributes = item.attributes().await.unwrap_or_default();
+            // Not a login to fill or to save a password over.
+            if attributes.contains_key(locket_core::model::attr::PASSKEY) {
+                continue;
+            }
             let label = item.label().await.unwrap_or_default();
             out.push((path, attributes, label));
         }
@@ -354,6 +359,50 @@ impl<P: Presence> Host<P> {
     }
 }
 
+impl<P: Presence> Host<P> {
+    /// Hand a passkey request to the daemon, which does all of it: the check
+    /// that the site may ask, the question to the person, and the signature.
+    async fn passkey(&self, request: PasskeyRequest) -> Response {
+        let Some(manager) = locket_secret::client::manager_on(&self.connection).await else {
+            return Response::Error {
+                message: "locketd is not running".into(),
+            };
+        };
+        let answered = match &request {
+            PasskeyRequest::Create(request) => match serde_json::to_string(request) {
+                Ok(json) => manager.create_passkey(&json).await,
+                Err(e) => {
+                    return Response::Error {
+                        message: e.to_string(),
+                    };
+                }
+            },
+            PasskeyRequest::Get(request) => match serde_json::to_string(request) {
+                Ok(json) => manager.use_passkey(&json).await,
+                Err(e) => {
+                    return Response::Error {
+                        message: e.to_string(),
+                    };
+                }
+            },
+        };
+        match answered.map(|json| serde_json::from_str(&json)) {
+            Ok(Ok(result)) => Response::Passkey { result },
+            Ok(Err(e)) => Response::Error {
+                message: format!("locketd answered something else: {e}"),
+            },
+            Err(e) => Response::Error {
+                message: format!("locketd could not answer: {e}"),
+            },
+        }
+    }
+}
+
+enum PasskeyRequest {
+    Create(CreateRequest),
+    Get(GetRequest),
+}
+
 /// The Secret Service on the session bus, asking through locket's dialog.
 async fn connect() -> Option<Host<Dialog>> {
     let connection = zbus::Connection::session().await.ok()?;
@@ -430,6 +479,12 @@ async fn main() {
                                 username,
                                 password,
                             } => host.save(&url, &username, &password).await,
+                            Request::PasskeyCreate { request } => {
+                                host.passkey(PasskeyRequest::Create(request)).await
+                            }
+                            Request::PasskeyGet { request } => {
+                                host.passkey(PasskeyRequest::Get(request)).await
+                            }
                             Request::Status => unreachable!("handled above"),
                         }
                     }
@@ -448,7 +503,9 @@ async fn main() {
 mod tests {
     use super::*;
     use locket_core::model::{Item, ItemKind};
+    use locket_secret::passkey::Outcome;
     use locket_secret::testing::Daemon;
+    use std::sync::{Arc, Mutex};
 
     /// Answers every question the same way, and counts them.
     struct Answer {
@@ -565,5 +622,178 @@ mod tests {
             .map(|(_, i)| i.clone())
             .unwrap();
         assert!(item.history.is_empty(), "an unchanged save made a revision");
+    }
+
+    /// The Outcome of a request sent through the host to a daemon.
+    async fn passkey(daemon: &Daemon, request: PasskeyRequest) -> Outcome {
+        let refuse = Answer::new(false);
+        let host = Host::connect(daemon.bus.connect().await, &refuse)
+            .await
+            .unwrap();
+        match host.passkey(request).await {
+            Response::Passkey { result } => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn create(user: &str, origin: &str) -> PasskeyRequest {
+        PasskeyRequest::Create(CreateRequest {
+            origin: origin.into(),
+            rp_id: None,
+            rp_name: "Example".into(),
+            // base64url for any letters-only name of a multiple of four.
+            user_id: user.into(),
+            user_name: user.into(),
+            challenge: "Y2hhbGxlbmdl".into(),
+            algorithms: vec![-7],
+            exclude: Vec::new(),
+        })
+    }
+
+    fn get(origin: &str, allow: &[&str]) -> PasskeyRequest {
+        PasskeyRequest::Get(GetRequest {
+            origin: origin.into(),
+            rp_id: None,
+            challenge: "Y2hhbGxlbmdl".into(),
+            allow: allow.iter().map(|id| (*id).to_owned()).collect(),
+        })
+    }
+
+    fn id_of(outcome: &Outcome) -> &str {
+        match outcome {
+            Outcome::Created { credential_id, .. } | Outcome::Asserted { credential_id, .. } => {
+                credential_id
+            }
+            other => panic!("no credential: {other:?}"),
+        }
+    }
+
+    const SITE: &str = "https://example.com";
+
+    /// Two accounts on one site: the person is asked which, and that one signs.
+    #[tokio::test]
+    async fn the_account_the_person_picks_is_the_one_that_signs() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let daemon = Daemon::start_with_chooser(Arc::new(move |question| {
+            let choice = match &question {
+                Question::PasskeyUse { accounts, .. } => accounts.iter().position(|a| a == "anna"),
+                _ => Some(0),
+            };
+            log.lock().unwrap().push(question);
+            Box::pin(std::future::ready(choice))
+        }))
+        .await;
+        let anna = passkey(&daemon, create("anna", SITE)).await;
+        let bert = passkey(&daemon, create("bert", SITE)).await;
+        assert_ne!(id_of(&anna), id_of(&bert));
+
+        let signed = passkey(&daemon, get(SITE, &[])).await;
+        assert_eq!(id_of(&signed), id_of(&anna));
+        {
+            let asked = asked.lock().unwrap();
+            let Question::PasskeyUse { site, accounts } = asked.last().unwrap() else {
+                panic!("asked {asked:?}");
+            };
+            assert_eq!(site, "example.com");
+            assert_eq!(accounts.len(), 2);
+        }
+
+        // Another site is told there is nothing, and nobody is asked.
+        let before = asked.lock().unwrap().len();
+        assert_eq!(
+            passkey(&daemon, get("https://example.org", &[])).await,
+            Outcome::NoMatch
+        );
+        assert_eq!(asked.lock().unwrap().len(), before);
+
+        // It is on disk, and it is not offered as a login.
+        let stored =
+            locket_core::Vault::open(daemon.vault_path(), locket_secret::testing::PASSPHRASE)
+                .unwrap();
+        assert_eq!(stored.data().all_items().count(), 2);
+        let refuse = Answer::new(false);
+        let host = Host::connect(daemon.bus.connect().await, &refuse)
+            .await
+            .unwrap();
+        assert_eq!(
+            host.search(SITE).await,
+            Response::Matches { items: Vec::new() }
+        );
+    }
+
+    /// Registering an account again replaces its passkey; one the site lists
+    /// as already registered is turned down instead.
+    #[tokio::test]
+    async fn an_account_has_one_passkey_per_site() {
+        let daemon =
+            Daemon::start_with_chooser(Arc::new(|_| Box::pin(std::future::ready(Some(0))))).await;
+        let first = passkey(&daemon, create("anna", SITE)).await;
+        let second = passkey(&daemon, create("anna", SITE)).await;
+        assert_eq!(
+            passkey(&daemon, get(SITE, &[id_of(&first)])).await,
+            Outcome::NoMatch
+        );
+        assert_eq!(
+            id_of(&passkey(&daemon, get(SITE, &[])).await),
+            id_of(&second)
+        );
+
+        let PasskeyRequest::Create(mut again) = create("anna", SITE) else {
+            unreachable!()
+        };
+        again.exclude = vec![id_of(&second).to_owned()];
+        assert_eq!(
+            passkey(&daemon, PasskeyRequest::Create(again)).await,
+            Outcome::Excluded
+        );
+    }
+
+    /// A locked vault says so, and nobody is asked anything.
+    #[tokio::test]
+    async fn a_locked_vault_answers_a_passkey_request_without_asking() {
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        let daemon = Daemon::start_with_chooser(Arc::new(move |_| {
+            *count.lock().unwrap() += 1;
+            Box::pin(std::future::ready(Some(0)))
+        }))
+        .await;
+        daemon
+            .state
+            .lock()
+            .await
+            .lock_vault(locket_secret::service::LockReason::Request);
+        for request in [create("anna", SITE), get(SITE, &[])] {
+            assert_eq!(passkey(&daemon, request).await, Outcome::Locked);
+        }
+        assert_eq!(*asked.lock().unwrap(), 0);
+    }
+
+    /// Whoever calls the daemon, nothing is made or signed without a yes, and
+    /// a second request does not stack a dialog on the first.
+    #[tokio::test]
+    async fn a_passkey_needs_a_yes_and_one_question_at_a_time() {
+        let answers = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = answers.clone();
+        let daemon = Daemon::start_with_chooser(Arc::new(move |_| {
+            let gate = gate.clone();
+            Box::pin(async move {
+                gate.acquire().await.unwrap().forget();
+                None
+            })
+        }))
+        .await;
+        let (first, ()) = tokio::join!(passkey(&daemon, create("anna", SITE)), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert_eq!(
+                passkey(&daemon, create("bert", SITE)).await,
+                Outcome::Refused
+            );
+            answers.add_permits(1);
+        });
+        assert_eq!(first, Outcome::Refused);
+        let state = daemon.state.lock().await;
+        assert_eq!(state.vault.as_ref().unwrap().data().item_count(), 0);
     }
 }

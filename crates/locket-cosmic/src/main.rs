@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // `--confirm-signing` / `--confirm-fill`: one question, answered on
+    // `--confirm-…`: one question, answered on
     // stdout, in a process of its own. Decided before anything else so that no
     // path through the ordinary start — least of all the single-instance
     // hand-off, which exits 0 — can stand in for an answer.
@@ -131,7 +131,7 @@ fn ask(question: Result<locket_secret::frontend::Question, String>) -> i32 {
         return 2;
     }
 
-    let allowed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let allowed = std::sync::Arc::new(std::sync::OnceLock::new());
     let settings = Settings::default()
         .antialiasing(true)
         .client_decorations(true)
@@ -145,13 +145,13 @@ fn ask(question: Result<locket_secret::frontend::Question, String>) -> i32 {
         tracing::error!("the confirmation dialog failed: {e}");
         return 1;
     }
-    if !allowed.load(std::sync::atomic::Ordering::SeqCst) {
+    let Some(choice) = allowed.get() else {
         return 1;
-    }
+    };
     use std::io::Write as _;
     let mut stdout = std::io::stdout().lock();
     match stdout
-        .write_all(locket_secret::frontend::ALLOW.as_bytes())
+        .write_all(locket_secret::frontend::allow_line(*choice).as_bytes())
         .and_then(|()| stdout.flush())
     {
         Ok(()) => 0,

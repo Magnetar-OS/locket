@@ -129,6 +129,13 @@ ssh-key = { version = "0.7", features = ["ed25519", "ecdsa", "p256", "p384", "p5
 # `rand_core` for `RandomizedSigner`, which is how those signatures are made.
 signature = { version = "3", features = ["rand_core"] }
 
+# --- Passkeys --------------------------------------------------------------
+# The generation ssh-key is on, so the lock keeps one copy.
+p256 = { version = "0.14", default-features = false, features = ["std", "ecdsa", "pem", "precomputed-tables"] }
+# The public suffix list, compiled in: which parents of its host a page may
+# claim a passkey for.
+psl = "2.1"
+
 # --- Serialization / errors / logging --------------------------------------
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

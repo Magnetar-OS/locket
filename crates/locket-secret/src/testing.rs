@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
-use crate::manager::{MANAGER_PATH, Manager};
+use crate::manager::{Chooser, MANAGER_PATH, Manager};
 use crate::service::{
     ServiceConfig, ServiceState, SharedState, register_objects, spawn_upkeep, sync_objects,
 };
@@ -137,23 +137,38 @@ pub const UNLOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(15
 /// How long an unlock dialog stays answerable here; two minutes in the daemon.
 pub const PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// No test may put a dialog on this desktop, so an unprepared one says no.
+fn refuse() -> Chooser {
+    Arc::new(|_| Box::pin(std::future::ready(None)))
+}
+
 impl Daemon {
     /// Serve a fresh vault, unlocked, with its objects published the way
     /// `locketd` publishes them.
     pub async fn start() -> Self {
+        Self::start_with_chooser(refuse()).await
+    }
+
+    /// [`Daemon::start`], with `chooser` answering passkey questions.
+    pub async fn start_with_chooser(chooser: Chooser) -> Self {
         let dir = tempfile::tempdir().expect("temporary directory for the vault");
         let vault_path = dir.path().join("test.vault");
         let vault = Vault::create(&vault_path, PASSPHRASE, KdfParams::insecure_fast())
             .expect("create a vault");
-        Self::serve(dir, vault_path, Some(vault)).await
+        Self::serve(dir, vault_path, Some(vault), chooser).await
     }
 
     /// Serve an existing vault file, locked.
     pub async fn start_locked(dir: tempfile::TempDir, vault_path: PathBuf) -> Self {
-        Self::serve(dir, vault_path, None).await
+        Self::serve(dir, vault_path, None, refuse()).await
     }
 
-    async fn serve(dir: tempfile::TempDir, vault_path: PathBuf, vault: Option<Vault>) -> Self {
+    async fn serve(
+        dir: tempfile::TempDir,
+        vault_path: PathBuf,
+        vault: Option<Vault>,
+        chooser: Chooser,
+    ) -> Self {
         let bus = PrivateBus::start();
         let mut state = ServiceState::new(ServiceConfig {
             bus_name: "org.locket.test".into(),
@@ -174,7 +189,7 @@ impl Daemon {
             .object_server()
             .at(
                 MANAGER_PATH,
-                Manager::new(state.clone(), vault_path.clone()),
+                Manager::with_chooser(state.clone(), vault_path.clone(), chooser),
             )
             .await
             .expect("publish the manager");

@@ -78,11 +78,29 @@ async function submitted(msg) {
   });
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+// A passkey request from a page. The origin is the browser's account of who
+// sent it, never the message's: that is the one thing locket cannot check for
+// itself. Answers with how it ended, or null for "let the browser do it".
+async function passkey(msg, sender) {
+  if (sender.frameId !== 0 || !sender.url) return null;
+  if (msg.kind === "available") {
+    const status = await ask({ type: "status" });
+    return status.type === "status" && status.unlocked;
+  }
+  const type = { create: "passkey_create", get: "passkey_get" }[msg.kind];
+  if (!type) return null;
+  const answer = await ask({ type, request: { ...msg.request, origin: origin(sender.url) } });
+  return answer.type === "passkey" ? answer.result : null;
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     switch (msg.type) {
       case "status":
         reply(await ask({ type: "status" }));
+        break;
+      case "passkey":
+        reply(await passkey(msg, sender));
         break;
       case "submitted":
         await submitted(msg);

@@ -147,6 +147,9 @@ What is still true in this position:
   set-environment LD_PRELOAD=…`) before the dialog starts — which subverts
   the daemon itself at its next start just as well — or one that can inject
   input into the compositor.
+- **Passkeys ask first.** `Manager1.CreatePasskey` and `UsePasskey` each wait
+  for a dialog of the same kind, one at a time, and fail closed in the same
+  way. The private key is not exposed on the bus.
 - **A hardware factor's key crosses the session bus once per unlock.** The
   window or the dialog has the TPM or the token release the slot's key and
   hands it to the daemon through `Manager1.UnlockWithKey`, as it hands a
@@ -200,6 +203,18 @@ hold whatever the extension claims:
   boundaries, so `example.com.evil.test` and `notexample.com` do not match a
   credential for `example.com`, a subdomain credential does not leak to its
   parent, and a URL without a host (`data:`, `file:`) matches nothing.
+- **No passkey signs without the person, and no passkey key leaves the
+  daemon.** The dialog is the daemon's own, one at a time, and it names the
+  site the signature will be good for. The origin is still the extension's
+  word: a hostile extension can ask for a sign-in to `github.com`, and what
+  stands in its way is a dialog saying `github.com`. A yes yields one
+  signature over one challenge, not the key. The daemon checks the domain
+  against the origin and the public suffix list, so an honest extension
+  cannot be used by one site to sign in to another.
+- **A page can tell that locket is there.** The passkey script runs in the
+  page's own world, and `isUserVerifyingPlatformAuthenticatorAvailable`
+  answers yes while the vault is unlocked. A site can therefore learn that,
+  and nothing about what the vault holds, before the person is asked.
 - **Nothing unlocks the vault.** A locked vault answers `Locked` and stops.
 
 Writing is deliberately less guarded than reading — an attacker gains

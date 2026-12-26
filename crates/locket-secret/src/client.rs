@@ -27,6 +27,11 @@ pub trait Manager {
     /// Set the daemon's idle timeout, in seconds. 0 turns it off.
     fn set_auto_lock(&self, seconds: u64) -> zbus::Result<()>;
 
+    /// Make a passkey; see [`crate::passkey`] for the JSON both ways.
+    fn create_passkey(&self, request: &str) -> zbus::Result<String>;
+    /// Sign in with a passkey.
+    fn use_passkey(&self, request: &str) -> zbus::Result<String>;
+
     #[zbus(property)]
     fn locked(&self) -> zbus::Result<bool>;
 
@@ -58,7 +63,7 @@ pub async fn connect() -> Option<(Connection, ManagerProxy<'static>)> {
 /// The daemon's manager on `connection`, on whichever of [`BUS_NAMES`] it
 /// answers. Anything that shows the daemon's state and then acts on its
 /// vault — the applet's quick search — must use this one name for both.
-pub(crate) async fn manager_on(connection: &Connection) -> Option<ManagerProxy<'static>> {
+pub async fn manager_on(connection: &Connection) -> Option<ManagerProxy<'static>> {
     for name in BUS_NAMES {
         let Ok(proxy) = ManagerProxy::builder(connection)
             .destination(*name)

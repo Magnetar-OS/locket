@@ -157,7 +157,10 @@ async fn search_on(connection: &zbus::Connection, needle: &str, limit: usize) ->
         };
         let label = item.label().await.unwrap_or_default();
         let attributes = item.attributes().await.unwrap_or_default();
-        if !matches(needle, &label, &attributes) {
+        // A passkey has no secret to copy.
+        if attributes.contains_key(locket_core::model::attr::PASSKEY)
+            || !matches(needle, &label, &attributes)
+        {
             continue;
         }
         found.push(Entry {

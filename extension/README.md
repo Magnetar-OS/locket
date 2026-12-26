@@ -60,6 +60,13 @@ session storage, which is memory-backed and gone when the browser closes.
 An update to an existing entry files the old password into the item's
 history in locket, so even a mistaken save is undoable there.
 
+**Passkeys** are answered by locket when it can. `passkey-page.js` runs in the
+page and replaces `navigator.credentials.create` and `get`;
+`passkey-bridge.js` passes requests on only after a click or key press; the
+background script adds the page's origin from the browser. The daemon asks you
+in its own dialog and signs. Whatever locket does not answer goes to the
+browser. This needs scripts in the page's world: Chrome 111 or Firefox 128.
+
 ## Version
 
 The extension carries locket's version and is bumped with every release

@@ -992,6 +992,20 @@ of the same host.
 Getting that wrong is how a manager hands passwords to a lookalike domain, so
 it is tested directly.
 
+**Passkeys.** The extension puts itself in front of `navigator.credentials`, so
+a site's "create a passkey" and "sign in with a passkey" reach locket first.
+The daemon does all of it: it checks that the site may use the domain it names,
+asks in a dialog showing the site and the account, makes the key, and signs.
+The private key is never sent to the extension, the native host or the page.
+Requests go to the browser as before when you refuse, when the vault is locked
+or has no passkey for the site, when the site asks for a security key, when
+nobody has just clicked or typed, and from embedded frames.
+
+Passkeys use ES256, and carry no attestation. A passkey is stored as a login
+item with extra fields, listed under **Passkeys**. Verified on webauthn.io in
+Chrome 159 and Firefox 161, and across a browser restart against a local page
+that checks the signature.
+
 Verified against the live daemon: `status` reports the daemon and lock state,
 and while locked both `search` and `get` return `locked` without leaking
 anything.

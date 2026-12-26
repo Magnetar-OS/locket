@@ -438,7 +438,7 @@ impl ServiceState {
     /// from the file every other reader sees, which each later save would
     /// refuse over again, until one of them is reloaded away. The person is
     /// told as well, since the client that sees the error may say nothing.
-    fn persist(&mut self) -> Result<()> {
+    pub(crate) fn persist(&mut self) -> Result<()> {
         if !self.config.autosave {
             return Ok(());
         }

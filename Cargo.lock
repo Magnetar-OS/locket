@@ -2031,6 +2031,7 @@ dependencies = [
  "elliptic-curve",
  "rfc6979",
  "signature",
+ "spki",
  "zeroize",
 ]
 
@@ -2074,6 +2075,8 @@ dependencies = [
  "ff",
  "group",
  "hybrid-array",
+ "pem-rfc7468",
+ "pkcs8",
  "rand_core 0.10.1",
  "sec1",
  "subtle",
@@ -4245,8 +4248,10 @@ name = "locket-secret"
 version = "3.2.9"
 dependencies = [
  "aes",
+ "base64ct",
  "cbc",
  "chacha20poly1305",
+ "ciborium",
  "futures-util",
  "getrandom 0.4.4",
  "hkdf",
@@ -4255,12 +4260,16 @@ dependencies = [
  "locket-ipc",
  "locket-secret",
  "num-bigint 0.5.1",
+ "p256",
+ "psl",
  "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "url",
  "uuid",
  "zbus 6.9.0",
  "zeroize",
@@ -5564,7 +5573,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
  "elliptic-curve",
+ "once_cell",
  "primefield",
+ "serdect",
  "wnaf",
 ]
 
@@ -5626,6 +5637,21 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "psl"
+version = "2.1.284"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1efa97a61df3b3d545f834703de3e5557f9f3669f7795e66c7bbac012a89afe"
+dependencies = [
+ "psl-types",
+]
+
+[[package]]
+name = "psl-types"
+version = "2.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 
 [[package]]
 name = "pxfm"

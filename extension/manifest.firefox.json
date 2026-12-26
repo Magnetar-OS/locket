@@ -19,6 +19,17 @@
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["passkey-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["passkey-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "action": {
@@ -40,7 +51,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "locket@magnetaros.com",
-      "strict_min_version": "115.0"
+      "strict_min_version": "128.0"
     }
   }
 }

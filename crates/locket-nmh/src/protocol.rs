@@ -16,9 +16,13 @@
 //! * `Get` returns exactly one secret, and only after the person at the
 //!   keyboard allowed it in a dialog of locket's own that names the entry and
 //!   the site. The extension cannot answer that dialog; it can only ask.
+//! * `PasskeyCreate` and `PasskeyGet` are relayed to the daemon, which checks
+//!   the site, asks the person in the same way, and signs. No private key
+//!   comes back through here.
 //! * Nothing unlocks the vault. A locked vault answers `Locked` and stops;
 //!   the passphrase is typed into locket's own window, never a web page.
 
+use locket_secret::passkey::{CreateRequest, GetRequest, Outcome};
 use serde::{Deserialize, Serialize};
 
 /// Cap on a single message, in either direction.
@@ -73,6 +77,10 @@ pub enum Request {
         username: String,
         password: String,
     },
+    /// Make a passkey for a site.
+    PasskeyCreate { request: CreateRequest },
+    /// Sign in to a site with a passkey.
+    PasskeyGet { request: GetRequest },
 }
 
 /// What the host answers.
@@ -99,6 +107,10 @@ pub enum Response {
     /// The entry saved for this origin and username already holds exactly
     /// this password; nothing was written.
     Unchanged,
+    /// How a passkey request ended.
+    Passkey {
+        result: Outcome,
+    },
     /// The vault is locked; the user must unlock in locket itself.
     Locked,
     /// The person did not allow the secret out: refused, or did not answer.

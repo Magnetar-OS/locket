@@ -45,7 +45,7 @@ Behind — and the substance of this roadmap:
 | Multiple databases open | **Landed** — open/switch from the File menu | 1 ✓ |
 | Database merge (sync via file sync) | **Landed** — id/timestamp merge, conflict detection | 1 ✓ |
 | Password health report + HIBP | **Landed** — offline report + opt-in k-anonymity check | 2 ✓ |
-| Passkeys (WebAuthn) | None | 2 |
+| Passkeys (WebAuthn) | **Landed** — signed in the daemon, asked in a locket dialog | 2 ✓ |
 | KDF re-tuning from the UI | **Landed** — GUI presets + CLI `passwd --rederive-only` | 2 ✓ |
 | Export from the GUI, multiple formats | **Landed** — JSON/CSV/KDBX, GUI + CLI | 3 ✓ |
 | Bitwarden / 1Password importers | **Landed** — plus Proton Pass | 3 ✓ |
@@ -96,13 +96,15 @@ seeded vault forked two ways merges without losing either side's edit.
 
 ## Milestone 2 — security features that face the user
 
-**Status: landed, with three open ends.** The health report (offline, plus
+**Status: landed, with two open ends.** The health report (offline, plus
 the opt-in HIBP range check in its own network-only crate), KDF re-tuning
 from both the GUI and the CLI, GUI passphrase change gated on the current
 passphrase, daemon hardening (`PR_SET_DUMPABLE`, `mlockall` with the unit
 granting `LimitMEMLOCK`), and the fuzz targets with a bounded CI run have
-all shipped. Open: **passkeys** (unstarted — the largest single feature in
-this milestone), **true `memfd_secret` residence** for the DEK (the
+all shipped, and so have **passkeys**: registered and used on webauthn.io in
+Chrome and Firefox, and used again after a browser restart against a local
+page (webauthn.io itself answered that the account had no credentials after
+the restart, before locket was asked). Open: **true `memfd_secret` residence** for the DEK (the
 dumpable/mlock fallback landed; moving the key itself into a secret memfd
 means restructuring `SymKey` and stays open), and the **overnight fuzz
 soak** plus **FIDO2 on real hardware**, which need time and a token
@@ -113,11 +115,13 @@ respectively rather than code.
   opt-in, clearly labelled as a network feature, and uses the k-anonymity
   range API so no full hash ever leaves the machine.
 - **Passkeys.** The largest single feature in the roadmap. A WebAuthn
-  credential becomes an item kind; the browser extension implements
+  credential is a login item with passkey fields, not an item kind of its
+  own: format 4 is the last format, and a release that predates the kind
+  could not open the vault. The browser extension implements
   create/get so sites see a platform authenticator backed by the vault.
   Parity target is KeePassXC's passkey support; the extension's "never fills
   automatically, never asks for your passphrase" stance carries over —
-  a passkey assertion is a click in the popup, not a silent grant.
+  a passkey assertion is a click in a locket dialog, not a silent grant.
 - **KDF re-tuning.** The Argon2id parameters are stored per slot; add the UI
   and CLI to re-derive at new cost, which is a 32-byte rewrap, not a vault
   re-encryption. Surface the current parameters in Settings the way the
@@ -176,8 +180,7 @@ leave behind.
 - **Browser extension: save and update.** The extension notices a submitted
   login it does not hold — or holds with a different password — and offers to
   save through the popup. Fill-on-click stays as designed; the save prompt is
-  the missing half of the loop. Passkey support arrives here from
-  milestone 2.
+  the missing half of the loop. Passkey support arrived from milestone 2.
 
 Done when: a vault exported to KDBX opens in KeePassXC with items, groups,
 TOTP seeds and attachments intact; each new importer round-trips a real
@@ -247,9 +250,9 @@ session lock, suspend), because an application "forgetting" its login half
 an hour after a resume was the silent failure; the body carries the reason
 and nothing from the vault. The **applet's quick search** has landed too — search, copy, clipboard
 clearing, popup-close forgetting the query — built on a shared
-`locket-secret::quick` client that the launcher plugin can reuse when it
-comes. Still open: the launcher plugin itself, and clipboard-cleared
-notifications when the window is unfocused.
+`locket-secret::quick` client, and the **launcher plugin** for Jump is built on
+the same client. Still open: clipboard-cleared notifications when the window
+is unfocused.
 
 Locket is already infrastructure (bus, portal, PAM, agent). This milestone is
 about the desktop *noticing*: every place COSMIC shows or asks for something,
@@ -263,7 +266,7 @@ Locket is there natively.
   confirmation missed — the events that currently happen silently — through
   `org.freedesktop.Notifications`, each individually opt-outable, none
   containing a secret or an item label.
-- **Launcher integration.** A pop-launcher plugin: type an item's name,
+- **Launcher integration.** A plugin for Jump: type an item's name,
   copy its secret. The security shape is fixed before the feature: the
   plugin process sees labels only, matching happens in the daemon, the
   secret goes straight to the clipboard with the standard clearing rules,
