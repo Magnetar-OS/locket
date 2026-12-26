@@ -9,11 +9,10 @@
 
 #![forbid(unsafe_code)]
 
-mod protocol;
-
 use locket_secret::frontend::{self, Question};
-use locket_secret::passkey::{CreateRequest, GetRequest};
-use protocol::{Match, Request, Response};
+use locket_web::passkey::{CreateRequest, GetRequest};
+use locket_web::protocol::{Match, Request, Response};
+use locket_web::{login, protocol};
 use zbus::OwnedObjectPath;
 
 /// The Secret Service, from the client side.
@@ -135,10 +134,6 @@ impl<P: Presence> Host<P> {
                 continue;
             };
             let attributes = item.attributes().await.unwrap_or_default();
-            // Not a login to fill or to save a password over.
-            if attributes.contains_key(locket_core::model::attr::PASSKEY) {
-                continue;
-            }
             let label = item.label().await.unwrap_or_default();
             out.push((path, attributes, label));
         }
@@ -148,32 +143,15 @@ impl<P: Presence> Host<P> {
     async fn search(&self, url: &str) -> Response {
         let mut items = Vec::new();
         for (path, attributes, label) in self.all_items().await {
-            // Match against whatever the entry recorded as its location, and
-            // fall back to the label — plenty of real entries are just named
-            // after the site.
-            let candidates = [
-                attributes.get("url").map(String::as_str),
-                attributes.get("uri").map(String::as_str),
-                attributes.get("service").map(String::as_str),
-                attributes.get("host").map(String::as_str),
-                Some(label.as_str()),
-            ];
-            let Some(stored) = candidates
-                .into_iter()
-                .flatten()
-                .find(|c| protocol::origin_matches(c, url))
-            else {
+            let attribute = |key: &str| attributes.get(key).map(String::as_str);
+            let Some(stored) = login::saved_for(attribute, &label, url) else {
                 continue;
             };
 
             items.push(Match {
                 id: path.to_string(),
                 label: label.clone(),
-                username: attributes
-                    .get("username")
-                    .or_else(|| attributes.get("user"))
-                    .cloned()
-                    .unwrap_or_default(),
+                username: login::username(attribute).to_owned(),
                 url: stored.to_owned(),
             });
         }
@@ -200,17 +178,8 @@ impl<P: Presence> Host<P> {
         // search and the click.
         let attributes = item.attributes().await.unwrap_or_default();
         let label = item.label().await.unwrap_or_default();
-        let allowed = [
-            attributes.get("url").map(String::as_str),
-            attributes.get("uri").map(String::as_str),
-            attributes.get("service").map(String::as_str),
-            attributes.get("host").map(String::as_str),
-            Some(label.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|stored| protocol::origin_matches(stored, url));
-        if !allowed {
+        let attribute = |key: &str| attributes.get(key).map(String::as_str);
+        if login::saved_for(attribute, &label, url).is_none() {
             tracing::warn!("refused a secret for an origin it is not saved for");
             return Response::Error {
                 message: "that entry is not saved for this site".into(),
@@ -256,12 +225,11 @@ impl<P: Presence> Host<P> {
     /// Store a submitted credential: update the entry already saved for this
     /// origin and username, or create a new one in the default collection.
     async fn save(&self, url: &str, username: &str, password: &str) -> Response {
-        let origin = protocol::origin_of(url);
-        if origin.is_empty() {
+        let Some((label, attributes)) = login::attributes_for(url, username) else {
             return Response::Error {
                 message: "the page has no usable origin".into(),
             };
-        }
+        };
 
         let secret = SecretStruct {
             session: self.session.clone(),
@@ -274,25 +242,10 @@ impl<P: Presence> Host<P> {
         // place — SetSecret files the old value into the item's history on
         // the service side, so a bad save is undoable from locket.
         for (path, attributes, label) in self.all_items().await {
-            let stored_user = attributes
-                .get("username")
-                .or_else(|| attributes.get("user"))
-                .map(String::as_str)
-                .unwrap_or_default();
-            if stored_user != username {
-                continue;
-            }
-            let matches_origin = [
-                attributes.get("url").map(String::as_str),
-                attributes.get("uri").map(String::as_str),
-                attributes.get("service").map(String::as_str),
-                attributes.get("host").map(String::as_str),
-                Some(label.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|stored| protocol::origin_matches(stored, url));
-            if !matches_origin {
+            let attribute = |key: &str| attributes.get(key).map(String::as_str);
+            if login::username(attribute) != username
+                || login::saved_for(attribute, &label, url).is_none()
+            {
                 continue;
             }
 
@@ -332,13 +285,8 @@ impl<P: Presence> Host<P> {
             }
         };
 
-        let label = origin.clone();
-        let mut attributes = std::collections::HashMap::new();
-        attributes.insert("url", origin.as_str());
-        if !username.is_empty() {
-            attributes.insert("username", username);
-        }
-        attributes.insert("xdg:schema", "org.freedesktop.Secret.Generic");
+        let attributes: std::collections::HashMap<&str, &str> =
+            attributes.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let mut properties: std::collections::HashMap<&str, zbus::Variant<'_>> =
             std::collections::HashMap::new();
         properties.insert(
@@ -503,8 +451,8 @@ async fn main() {
 mod tests {
     use super::*;
     use locket_core::model::{Item, ItemKind};
-    use locket_secret::passkey::Outcome;
     use locket_secret::testing::Daemon;
+    use locket_web::passkey::Outcome;
     use std::sync::{Arc, Mutex};
 
     /// Answers every question the same way, and counts them.

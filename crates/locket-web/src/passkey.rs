@@ -1,7 +1,7 @@
 //! Passkeys: WebAuthn credentials kept in the vault.
 //!
 //! The daemon is the authenticator. A browser extension relays what a page
-//! asked for, through the native host and [`crate::manager::Manager`], and
+//! asked for, through the native host and the process holding the vault, and
 //! gets back a finished registration or assertion. The private key is made
 //! here, signs here, and never crosses the bus.
 //!
@@ -28,12 +28,17 @@
 //! here reads one.
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
+use locket_core::Vault;
 use locket_core::model::{Field, FieldKind, Item, ItemKind, attr, field_names};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, EncodePublicKey as _, LineEnding};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+
+use uuid::Uuid;
+
+use crate::Question;
 
 /// COSE's number for ECDSA over P-256 with SHA-256, the one algorithm made
 /// here and the one every relying party is told to accept.
@@ -117,7 +122,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+    pub fn invalid(message: impl Into<String>) -> Self {
         Outcome::Invalid {
             message: message.into(),
         }
@@ -126,9 +131,9 @@ impl Outcome {
 
 /// An origin and the relying party it may act for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Site {
+pub struct Site {
     origin: String,
-    pub(crate) rp_id: String,
+    pub rp_id: String,
 }
 
 impl Site {
@@ -137,7 +142,7 @@ impl Site {
     /// claimed from `login.example.com`; `com` and `github.io` may not be
     /// claimed from anywhere under them, or every site there would share one
     /// passkey.
-    pub(crate) fn new(origin: &str, rp_id: Option<&str>) -> Result<Self, String> {
+    pub fn new(origin: &str, rp_id: Option<&str>) -> Result<Self, String> {
         let url = url::Url::parse(origin).map_err(|e| format!("not an origin: {e}"))?;
         let Some(url::Host::Domain(host)) = url.host() else {
             return Err("passkeys need a site with a domain name".into());
@@ -201,14 +206,14 @@ fn decode(encoded: &str) -> Option<Vec<u8>> {
 }
 
 /// A registration that passed every check that needs no vault.
-pub(crate) struct Registration {
-    pub(crate) site: Site,
+pub struct Registration {
+    pub site: Site,
     client_data: String,
     request: CreateRequest,
 }
 
 impl Registration {
-    pub(crate) fn new(request: CreateRequest) -> Result<Self, Outcome> {
+    pub fn new(request: CreateRequest) -> Result<Self, Outcome> {
         let site =
             Site::new(&request.origin, request.rp_id.as_deref()).map_err(Outcome::invalid)?;
         if !request.algorithms.is_empty() && !request.algorithms.contains(&ES256) {
@@ -231,12 +236,12 @@ impl Registration {
         })
     }
 
-    pub(crate) fn account(&self) -> &str {
+    pub fn account(&self) -> &str {
         &self.request.user_name
     }
 
     /// Whether `passkey` is one the site said the account already has.
-    pub(crate) fn excludes(&self, passkey: &Passkey<'_>) -> bool {
+    pub fn excludes(&self, passkey: &Passkey<'_>) -> bool {
         passkey.rp_id == self.site.rp_id
             && self
                 .request
@@ -247,12 +252,49 @@ impl Registration {
 
     /// Whether `passkey` is this account's, and so replaced by the new one:
     /// an authenticator holds one per account and site.
-    pub(crate) fn replaces(&self, passkey: &Passkey<'_>) -> bool {
+    pub fn replaces(&self, passkey: &Passkey<'_>) -> bool {
         passkey.rp_id == self.site.rp_id && passkey.user_handle == self.request.user_id
     }
 
+    /// What to ask before [`Registration::store`].
+    pub fn question(&self) -> Question {
+        Question::PasskeyCreate {
+            site: self.site.rp_id.clone(),
+            account: self.account().to_owned(),
+        }
+    }
+
+    /// Make the passkey and put it in the vault, which the caller saves. Only
+    /// after a yes to [`Registration::question`].
+    pub fn store(&self, vault: &mut Vault) -> Result<Outcome, Outcome> {
+        // Only after the yes: told sooner, a page could ask which accounts
+        // this vault holds without anybody noticing.
+        if passkeys(vault).any(|(_, p)| self.excludes(&p)) {
+            return Err(Outcome::Excluded);
+        }
+        let replaced = passkeys(vault)
+            .find(|(_, p)| self.replaces(p))
+            .map(|(item, _)| item.id);
+        let (item, outcome) = self.finish().map_err(Outcome::invalid)?;
+        match replaced {
+            // An edit, so the key it replaces is in the item's history.
+            Some(id) => vault
+                .edit_item(id, |existing| {
+                    existing.attributes.extend(item.attributes);
+                    for field in item.fields {
+                        existing.set_field(field);
+                    }
+                })
+                .map_err(|e| Outcome::invalid(e.to_string()))?,
+            None => {
+                vault.add_item_default(item);
+            }
+        }
+        Ok(outcome)
+    }
+
     /// Make the key: the item to store, and the answer for the site.
-    pub(crate) fn finish(&self) -> Result<(Item, Outcome), String> {
+    pub fn finish(&self) -> Result<(Item, Outcome), String> {
         let mut id = [0u8; 32];
         getrandom::fill(&mut id).map_err(|e| e.to_string())?;
         let key = new_key()?;
@@ -310,14 +352,14 @@ impl Registration {
 }
 
 /// An assertion that passed every check that needs no vault.
-pub(crate) struct Assertion {
-    pub(crate) site: Site,
+pub struct Assertion {
+    pub site: Site,
     client_data: String,
     allow: Vec<String>,
 }
 
 impl Assertion {
-    pub(crate) fn new(request: GetRequest) -> Result<Self, Outcome> {
+    pub fn new(request: GetRequest) -> Result<Self, Outcome> {
         let site =
             Site::new(&request.origin, request.rp_id.as_deref()).map_err(Outcome::invalid)?;
         let client_data = site.client_data(
@@ -331,12 +373,41 @@ impl Assertion {
         })
     }
 
-    pub(crate) fn accepts(&self, passkey: &Passkey<'_>) -> bool {
+    pub fn accepts(&self, passkey: &Passkey<'_>) -> bool {
         passkey.rp_id == self.site.rp_id
             && (self.allow.is_empty() || self.allow.iter().any(|id| id == passkey.credential_id))
     }
 
-    pub(crate) fn sign(&self, passkey: &Passkey<'_>) -> Result<Outcome, String> {
+    /// The passkeys that would do, most recently changed first, and what to
+    /// ask about them. The answer is a position in the list.
+    pub fn candidates(&self, vault: &Vault) -> Result<(Vec<Uuid>, Question), Outcome> {
+        let mut found: Vec<_> = passkeys(vault)
+            .filter(|(_, p)| self.accepts(p))
+            .map(|(item, _)| item)
+            .collect();
+        if found.is_empty() {
+            return Err(Outcome::NoMatch);
+        }
+        found.sort_by_key(|item| std::cmp::Reverse(item.modified));
+        let question = Question::PasskeyUse {
+            site: self.site.rp_id.clone(),
+            accounts: found.iter().map(|i| i.subtitle().to_owned()).collect(),
+        };
+        Ok((found.into_iter().map(|item| item.id).collect(), question))
+    }
+
+    /// Sign with the passkey the person chose from
+    /// [`Assertion::candidates`].
+    pub fn answer(&self, vault: &Vault, id: Uuid) -> Result<Outcome, Outcome> {
+        let passkey = vault
+            .item(id)
+            .and_then(Passkey::of)
+            .filter(|p| self.accepts(p))
+            .ok_or(Outcome::NoMatch)?;
+        self.sign(&passkey).map_err(Outcome::invalid)
+    }
+
+    pub fn sign(&self, passkey: &Passkey<'_>) -> Result<Outcome, String> {
         let key = SigningKey::from_pkcs8_pem(passkey.private_key)
             .map_err(|e| format!("the stored passkey is damaged: {e}"))?;
         let data = self.site.authenticator_data(FLAGS);
@@ -356,16 +427,16 @@ impl Assertion {
 }
 
 /// The passkey an item holds.
-pub(crate) struct Passkey<'a> {
-    pub(crate) rp_id: &'a str,
-    pub(crate) credential_id: &'a str,
+pub struct Passkey<'a> {
+    pub rp_id: &'a str,
+    pub credential_id: &'a str,
     user_handle: &'a str,
     private_key: &'a str,
 }
 
 impl<'a> Passkey<'a> {
     /// `None` for an item that is not one.
-    pub(crate) fn of(item: &'a Item) -> Option<Self> {
+    pub fn of(item: &'a Item) -> Option<Self> {
         Some(Self {
             rp_id: item.field_value(field_names::PASSKEY_SITE)?,
             credential_id: item.field_value(field_names::PASSKEY_CREDENTIAL_ID)?,
@@ -373,6 +444,14 @@ impl<'a> Passkey<'a> {
             private_key: item.field_value(field_names::PASSKEY_PRIVATE_KEY)?,
         })
     }
+}
+
+/// Every passkey in the vault, with the item holding it.
+fn passkeys(vault: &Vault) -> impl Iterator<Item = (&Item, Passkey<'_>)> {
+    vault
+        .data()
+        .all_items()
+        .filter_map(|(_, item)| Some((item, Passkey::of(item)?)))
 }
 
 fn new_key() -> Result<SigningKey, String> {

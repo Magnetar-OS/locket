@@ -17,6 +17,7 @@ members = [
     "crates/locket-ipc",
     "crates/locket-pam",
     "crates/locket-nmh",
+    "crates/locket-web",
 ]
 
 [workspace.package]
@@ -36,6 +37,7 @@ authors = ["Dominikos Pritis <dominikos.pritis@gmail.com>"]
 locket-core = { path = "crates/locket-core", version = "3.2.9" }
 locket-ipc = { path = "crates/locket-ipc", version = "3.2.9" }
 locket-hibp = { path = "crates/locket-hibp", version = "3.2.9" }
+locket-web = { path = "crates/locket-web", version = "3.2.9" }
 locket-secret = { path = "crates/locket-secret", version = "3.2.9" }
 locket-import = { path = "crates/locket-import", version = "3.2.9" }
 # `default-features = false`: locket-daemon is the only consumer and it

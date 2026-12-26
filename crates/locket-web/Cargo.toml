@@ -1,0 +1,32 @@
+[package]
+name = "locket-web"
+description = "What a browser may ask of a locket vault: matching, filling, saving and passkeys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["password", "browser", "native-messaging", "webauthn", "passkey"]
+categories = ["authentication"]
+readme = "README.md"
+
+# No D-Bus and no async runtime: the Linux daemon and the macOS helper both
+# build on this, and it is where the rules they share live.
+[dependencies]
+locket-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+base64ct.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+p256.workspace = true
+psl.workspace = true
+
+[dev-dependencies]
+# Reads back the CBOR a passkey registration is made of.
+ciborium = "0.2"

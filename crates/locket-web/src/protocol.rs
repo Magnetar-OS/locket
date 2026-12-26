@@ -22,7 +22,7 @@
 //! * Nothing unlocks the vault. A locked vault answers `Locked` and stops;
 //!   the passphrase is typed into locket's own window, never a web page.
 
-use locket_secret::passkey::{CreateRequest, GetRequest, Outcome};
+use crate::passkey::{CreateRequest, GetRequest, Outcome};
 use serde::{Deserialize, Serialize};
 
 /// Cap on a single message, in either direction.

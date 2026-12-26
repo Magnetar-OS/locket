@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use locket_core::{
-    Item, Vault,
+    Vault,
     crypto::SymKey,
     slots::{RawKeyOpener, SlotKind},
 };
@@ -30,10 +30,10 @@ use zbus::object_server::SignalEmitter;
 use zbus::{ObjectServer, fdo, interface};
 
 use crate::frontend::{self, CONFIRM_TIMEOUT, Question};
-use crate::passkey::{Assertion, CreateRequest, GetRequest, Outcome, Passkey, Registration};
 use crate::service::{
     LockReason, PromptRequest, ServiceState, SharedState, item_path, parse_item_path, sync_objects,
 };
+use locket_web::passkey::{Assertion, CreateRequest, GetRequest, Outcome, Registration};
 
 pub const MANAGER_PATH: &str = "/org/locket/Manager";
 
@@ -85,39 +85,13 @@ impl Manager {
         if self.state.lock().await.is_locked() {
             return Err(Outcome::Locked);
         }
-        let question = Question::PasskeyCreate {
-            site: registration.site.rp_id.clone(),
-            account: registration.account().to_owned(),
-        };
-        self.choose(question).await?;
+        self.choose(registration.question()).await?;
 
         let outcome = {
             let mut state = self.state.lock().await;
             // The vault may have locked behind the dialog.
             let vault = state.vault_mut().map_err(failed)?;
-            // Only after the yes: told sooner, a page could ask which accounts
-            // this vault holds without anybody noticing.
-            if passkeys(vault).any(|(_, p)| registration.excludes(&p)) {
-                return Err(Outcome::Excluded);
-            }
-            let replaced = passkeys(vault)
-                .find(|(_, p)| registration.replaces(p))
-                .map(|(item, _)| item.id);
-            let (item, outcome) = registration.finish().map_err(Outcome::invalid)?;
-            match replaced {
-                // An edit, so the key it replaces is in the item's history.
-                Some(id) => vault
-                    .edit_item(id, |existing| {
-                        existing.attributes.extend(item.attributes);
-                        for field in item.fields {
-                            existing.set_field(field);
-                        }
-                    })
-                    .map_err(failed)?,
-                None => {
-                    vault.add_item_default(item);
-                }
-            }
+            let outcome = registration.store(vault)?;
             state.persist().map_err(failed)?;
             outcome
         };
@@ -132,38 +106,16 @@ impl Manager {
     /// Sign in with a passkey, once the person picks one.
     async fn assert_passkey(&self, request: GetRequest) -> Result<Outcome, Outcome> {
         let assertion = Assertion::new(request)?;
-        let (ids, accounts): (Vec<_>, Vec<_>) = {
+        let (ids, question) = {
             let state = self.state.lock().await;
-            let vault = state.vault.as_ref().ok_or(Outcome::Locked)?;
-            let mut found: Vec<_> = passkeys(vault)
-                .filter(|(_, p)| assertion.accepts(p))
-                .map(|(item, _)| item)
-                .collect();
-            found.sort_by_key(|item| std::cmp::Reverse(item.modified));
-            found
-                .into_iter()
-                .map(|item| (item.id, item.subtitle().to_owned()))
-                .unzip()
-        };
-        if ids.is_empty() {
-            return Err(Outcome::NoMatch);
-        }
-        let question = Question::PasskeyUse {
-            site: assertion.site.rp_id.clone(),
-            accounts,
+            assertion.candidates(state.vault.as_ref().ok_or(Outcome::Locked)?)?
         };
         let choice = self.choose(question).await?;
         let id = *ids.get(choice).ok_or(Outcome::Refused)?;
 
         let state = self.state.lock().await;
         state.touch();
-        let vault = state.vault.as_ref().ok_or(Outcome::Locked)?;
-        let passkey = vault
-            .item(id)
-            .and_then(Passkey::of)
-            .filter(|p| assertion.accepts(p))
-            .ok_or(Outcome::NoMatch)?;
-        assertion.sign(&passkey).map_err(Outcome::invalid)
+        assertion.answer(state.vault.as_ref().ok_or(Outcome::Locked)?, id)
     }
 
     async fn choose(&self, question: Question) -> Result<usize, Outcome> {
@@ -212,14 +164,6 @@ impl Manager {
         tracing::info!("vault unlocked over org.locket.Manager1 with {with}");
         Ok(true)
     }
-}
-
-/// Every passkey in the vault, with the item holding it.
-fn passkeys(vault: &Vault) -> impl Iterator<Item = (&Item, Passkey<'_>)> {
-    vault
-        .data()
-        .all_items()
-        .filter_map(|(_, item)| Some((item, Passkey::of(item)?)))
 }
 
 fn failed(error: impl Into<crate::Error>) -> Outcome {

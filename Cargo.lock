@@ -4221,14 +4221,13 @@ version = "3.2.9"
 dependencies = [
  "locket-core",
  "locket-secret",
+ "locket-web",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.24",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "url",
  "zbus 6.9.0",
  "zeroize",
 ]
@@ -4251,7 +4250,6 @@ dependencies = [
  "base64ct",
  "cbc",
  "chacha20poly1305",
- "ciborium",
  "futures-util",
  "getrandom 0.4.4",
  "hkdf",
@@ -4259,9 +4257,8 @@ dependencies = [
  "locket-core",
  "locket-ipc",
  "locket-secret",
+ "locket-web",
  "num-bigint 0.5.1",
- "p256",
- "psl",
  "serde",
  "serde_json",
  "sha2",
@@ -4287,6 +4284,25 @@ dependencies = [
  "thiserror 2.0.24",
  "tracing",
  "tss-esapi",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "locket-web"
+version = "3.2.9"
+dependencies = [
+ "base64ct",
+ "ciborium",
+ "getrandom 0.4.4",
+ "locket-core",
+ "p256",
+ "psl",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.24",
+ "url",
  "uuid",
  "zeroize",
 ]
