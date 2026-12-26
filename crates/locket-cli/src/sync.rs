@@ -52,14 +52,17 @@ pub async fn run(command: &SyncCommand, vault: &Path) -> Result<(), Failure> {
             let account = login.finish().await?;
             account.save(&settings)?;
             println!("Signed in to {}.", account.server);
-            sync(account, &settings, vault).await?;
+            sync(&settings, vault).await?;
             println!(
                 "To sync by itself from now on:\n  \
                  systemctl --user enable --now locket-sync.timer locket-sync.path"
             );
             Ok(())
         }
-        SyncCommand::Run => sync(signed_in(&settings)?, &settings, vault).await,
+        SyncCommand::Run => {
+            signed_in(&settings)?;
+            sync(&settings, vault).await
+        }
         SyncCommand::Status => {
             match Account::load(&settings)? {
                 Some(account) => println!("signed in to {}", account.server),
@@ -68,6 +71,8 @@ pub async fn run(command: &SyncCommand, vault: &Path) -> Result<(), Failure> {
             Ok(())
         }
         SyncCommand::Logout => {
+            signed_in(&settings)?;
+            let _alone = alone(&settings)?;
             signed_in(&settings)?.sign_out(&settings).await?;
             println!("signed out");
             Ok(())
@@ -80,7 +85,17 @@ fn signed_in(settings: &Path) -> Result<Account, Failure> {
         .ok_or_else(|| "not signed in to a sync server; run `locket-cli sync login`".into())
 }
 
-async fn sync(mut account: Account, settings: &Path, vault: &Path) -> Result<(), Failure> {
+/// One at a time, signing out included: the timer's sync, ending after it,
+/// would write the token back. Held for as long as the file is open.
+fn alone(settings: &Path) -> Result<std::fs::File, Failure> {
+    let file = std::fs::File::create(settings.with_extension("lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+async fn sync(settings: &Path, vault: &Path) -> Result<(), Failure> {
+    let _alone = alone(settings)?;
+    let mut account = signed_in(settings)?;
     let ended = locket_sync::sync(&mut account, settings, vault, async |copy| {
         let (_connection, daemon) = client::connect()
             .await

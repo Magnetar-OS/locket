@@ -85,7 +85,7 @@ final class DialogTests: XCTestCase {
 /// `LOCKET_E2E_VAULT` is a vault to open with the passphrase `pw`, and
 /// `LOCKET_HOST_SOCKET` where to answer. Every question is allowed, by
 /// pressing its button. With `LOCKET_E2E_SERVER` it first signs in to that sync
-/// server, printing the page to approve it on. All of it until the file named by `LOCKET_E2E_STOP` appears.
+/// server, leaving the page to approve it on in `LOCKET_E2E_PAGE` until it is in. All of it until the file named by `LOCKET_E2E_STOP` appears.
 @MainActor
 final class BrowserSession: XCTestCase {
     func testServeABrowser() throws {
@@ -96,9 +96,12 @@ final class BrowserSession: XCTestCase {
         _ = NSApplication.shared.setActivationPolicy(.accessory)
         let engine = try Engine(vault: URL(fileURLWithPath: vault))
         if let server = environment["LOCKET_E2E_SERVER"], engine.syncServer == nil {
-            print("APPROVE", try engine.beginSync(with: server).page.absoluteString)
-            fflush(stdout)
+            // A file: `swift test` holds back what is printed until the end.
+            let page = URL(fileURLWithPath: try XCTUnwrap(environment["LOCKET_E2E_PAGE"]))
+            try engine.beginSync(with: server).page.absoluteString.write(to: page, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: page) }
             try engine.finishSync()
+            try engine.sync()
         }
         try engine.sync()
         if FileManager.default.fileExists(atPath: vault) {

@@ -1,0 +1,4 @@
+# A passkey ceremony ends in an `Outcome`, good or bad, and the extension gets
+# either as it is. It holds five strings, just over the default of 128 bytes,
+# and is made once for each click a person makes: not worth a box.
+large-error-threshold = 160

@@ -979,7 +979,7 @@ impl Vault {
         let mut their_data = self.open_body(&theirs)?;
         // What our own unlock would purge would otherwise come back from the
         // other copy after every purge.
-        their_data.settings = self.data.settings.clone();
+        their_data.settings = self.data.settings;
         their_data.purge_expired_trash(crate::model::now());
 
         if self.changed_on_disk() && !self.dirty {

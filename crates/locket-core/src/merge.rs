@@ -101,7 +101,11 @@ impl std::fmt::Display for MergeReport {
             self.collections_updated,
             self.filed,
             self.trash_updated
-        )
+        )?;
+        if self.attachments_dropped > 0 {
+            write!(f, ", {} attachments dropped", self.attachments_dropped)?;
+        }
+        Ok(())
     }
 }
 

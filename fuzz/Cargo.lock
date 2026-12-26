@@ -1264,9 +1264,8 @@ dependencies = [
  "hmac",
  "locket-core",
  "locket-ipc",
+ "locket-web",
  "num-bigint",
- "p256",
- "psl",
  "serde",
  "serde_json",
  "sha2",
@@ -1276,6 +1275,24 @@ dependencies = [
  "url",
  "uuid",
  "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "locket-web"
+version = "3.2.9"
+dependencies = [
+ "base64ct",
+ "getrandom",
+ "locket-core",
+ "p256",
+ "psl",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "url",
+ "uuid",
  "zeroize",
 ]
 

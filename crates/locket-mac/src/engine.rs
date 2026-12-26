@@ -121,7 +121,11 @@ impl Engine {
     /// happens every minute, and would keep it from ever locking.
     pub fn reconcile(&self, copy: &[u8]) -> Result<Option<bool>, Error> {
         match self.open().vault.as_mut() {
-            Some(vault) => Ok(Some(vault.reconcile(copy)?.other_is_behind)),
+            Some(vault) => {
+                let done = vault.reconcile(copy)?;
+                tracing::info!("reconciled with another copy: {}", done.report);
+                Ok(Some(done.other_is_behind))
+            }
             None => Ok(None),
         }
     }
