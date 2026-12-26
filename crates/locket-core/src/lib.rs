@@ -36,4 +36,4 @@ pub use model::{
 };
 pub use secret::{SecretBytes, SecretString};
 pub use totp::Totp;
-pub use vault::Vault;
+pub use vault::{Reconciled, Vault};

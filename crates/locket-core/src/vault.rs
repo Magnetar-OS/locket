@@ -267,6 +267,37 @@ impl Stamp {
     }
 }
 
+/// Replace the file at `path`, so that a crash leaves the old one or the new
+/// one. The caller holds its lock.
+fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("vault.tmp");
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp).map_err(|e| Error::io(&tmp, e))?;
+        f.write_all(bytes).map_err(|e| Error::io(&tmp, e))?;
+        f.sync_all().map_err(|e| Error::io(&tmp, e))?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
+}
+
+/// What [`Vault::reconcile`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reconciled {
+    pub report: crate::merge::MergeReport,
+    /// The passphrase had been changed on the other side more recently, and
+    /// is now that one here too.
+    pub took_passphrase: bool,
+    /// The other copy lacks something this vault has: it should be replaced
+    /// with this vault's file.
+    pub other_is_behind: bool,
+}
+
 /// Parse a decrypted body, reading what older builds wrote the way this one
 /// writes it (see [`VaultData::upgrade_legacy_fields`]).
 ///
@@ -434,7 +465,12 @@ impl Vault {
 
     fn read_file(path: &Path) -> Result<VaultFile> {
         let raw = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-        let mut file: VaultFile = serde_json::from_slice(&raw).map_err(|e| {
+        Self::parse_file(path, &raw)
+    }
+
+    /// Parse a vault file's bytes. `path` is what an error calls it.
+    fn parse_file(path: &Path, raw: &[u8]) -> Result<VaultFile> {
+        let mut file: VaultFile = serde_json::from_slice(raw).map_err(|e| {
             // A file that is not JSON at all is much more likely to be "wrong
             // path" than "corrupt vault", so report it as such.
             if raw.starts_with(b"{") {
@@ -448,7 +484,7 @@ impl Vault {
         file.validate(path)?;
         // Keep each slot's own bytes: they, not a re-serialisation, are what
         // it and the body were sealed over.
-        let written = crate::slots::written_slots(&raw)?;
+        let written = crate::slots::written_slots(raw)?;
         if written.len() != file.slots.len() {
             return Err(Error::Other(format!(
                 "the vault file's slot table could not be read: found {} of {} slots",
@@ -781,20 +817,7 @@ impl Vault {
             std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
         }
 
-        let tmp = self.path.with_extension("vault.tmp");
-        {
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                opts.mode(0o600);
-            }
-            let mut f = opts.open(&tmp).map_err(|e| Error::io(&tmp, e))?;
-            f.write_all(&serialized).map_err(|e| Error::io(&tmp, e))?;
-            f.sync_all().map_err(|e| Error::io(&tmp, e))?;
-        }
-        std::fs::rename(&tmp, &self.path).map_err(|e| Error::io(&self.path, e))?;
+        write_atomically(&self.path, &serialized)?;
 
         self.stamp = Stamp::of(&self.path);
         self.dirty = false;
@@ -925,13 +948,96 @@ impl Vault {
     /// unrelated vault) fails to authenticate, which is the correct answer:
     /// merge is for forks, not for imports.
     pub fn open_sibling(&self, path: &Path) -> Result<VaultData> {
-        let file = Self::read_file(path)?;
+        self.open_body(&Self::read_file(path)?)
+    }
+
+    fn open_body(&self, file: &VaultFile) -> Result<VaultData> {
         let plaintext = self.dek.open(
             &file.body.nonce_bytes("body.nonce")?,
             &file.body.ciphertext_bytes("body.ciphertext")?,
             &file.body_aad()?,
         )?;
         parse_body(&plaintext)
+    }
+
+    /// Bring this vault and another copy of it together, and save.
+    ///
+    /// `other` is the other copy's file, whole: the one a sync server holds,
+    /// or the fork a file synchroniser left behind. What is on disk here is
+    /// read first, so the result covers all three.
+    ///
+    /// Contents go by [`crate::merge`]. Nothing in `other` is ever taken over
+    /// wholesale, not even when this side has not changed since: an old copy
+    /// served again must not be able to undo what came after it.
+    ///
+    /// Of the ways in, the passphrase follows the copy that set it last.
+    /// Hardware slots stay as they are here. A TPM's slot is worth nothing on
+    /// another machine, and one that was revoked must not come back.
+    pub fn reconcile(&mut self, other: &[u8]) -> Result<Reconciled> {
+        let path = Path::new("the other copy");
+        let theirs = Self::parse_file(path, other)?;
+        let mut their_data = self.open_body(&theirs)?;
+        // What our own unlock would purge would otherwise come back from the
+        // other copy after every purge.
+        their_data.settings = self.data.settings.clone();
+        their_data.purge_expired_trash(crate::model::now());
+
+        if self.changed_on_disk() && !self.dirty {
+            self.reload()?;
+        }
+        let newest = |file: &VaultFile| {
+            file.slots
+                .iter()
+                .filter(|s| s.factor.kind() == SlotKind::Passphrase)
+                .map(|s| (s.created, s.id))
+                .max()
+        };
+        let passphrase = newest(&theirs).cmp(&newest(&self.file));
+        let took_passphrase = passphrase.is_gt() && theirs.magic == self.file.magic;
+        if took_passphrase {
+            let is_passphrase = |s: &Slot| s.factor.kind() == SlotKind::Passphrase;
+            self.file.slots.retain(|s| !is_passphrase(s));
+            self.file
+                .slots
+                .extend(theirs.slots.into_iter().filter(is_passphrase));
+            self.dirty = true;
+        }
+        let report = crate::merge::merge(&mut self.data, their_data.clone());
+        self.dirty |= report.wrote();
+        let other_is_behind =
+            passphrase.is_lt() || crate::merge::merge(&mut their_data, self.data.clone()).wrote();
+        if self.dirty {
+            self.save()?;
+        }
+        Ok(Reconciled {
+            report,
+            took_passphrase,
+            other_is_behind,
+        })
+    }
+
+    /// Write a copy of a vault that came from elsewhere to `path`, where there
+    /// is none yet.
+    pub fn install_copy(path: &Path, bytes: &[u8]) -> Result<()> {
+        Self::parse_file(path, bytes)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        }
+        let _guard = lock_file(path, true)?;
+        if path.exists() {
+            return Err(Error::AlreadyExists { path: path.into() });
+        }
+        write_atomically(path, bytes)
+    }
+
+    /// The vault file's bytes, for handing to a sync server, once they are
+    /// known to be a vault file: everything in one but the names of its
+    /// collections and its key slots is sealed.
+    pub fn read_copy(path: &Path) -> Result<Vec<u8>> {
+        let _guard = lock_file(path, false)?;
+        let raw = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+        Self::parse_file(path, &raw)?;
+        Ok(raw)
     }
 
     /// Files beside this vault that look like a synchroniser's fork of it —
@@ -973,6 +1079,161 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.vault");
         (dir, path)
+    }
+
+    /// Two machines and a server between them, the way sync uses this.
+    struct Machine {
+        vault: Vault,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Machine {
+        fn from_copy(bytes: &[u8]) -> Self {
+            Self::from_copy_with(bytes, "pw")
+        }
+
+        fn from_copy_with(bytes: &[u8], passphrase: &str) -> Self {
+            let (dir, path) = tmp();
+            Vault::install_copy(&path, bytes).unwrap();
+            let vault = Vault::open(&path, passphrase).unwrap();
+            Self { vault, _dir: dir }
+        }
+
+        /// One exchange with the server. Whether it wrote to it.
+        fn sync(&mut self, server: &mut Vec<u8>) -> bool {
+            let done = self.vault.reconcile(server).unwrap();
+            if done.other_is_behind {
+                *server = Vault::read_copy(self.vault.path()).unwrap();
+            }
+            done.other_is_behind
+        }
+
+        fn secrets(&self) -> Vec<(Uuid, String)> {
+            let mut all: Vec<_> = self
+                .vault
+                .data()
+                .all_items()
+                .map(|(_, i)| (i.id, i.secret.expose().to_owned()))
+                .collect();
+            all.sort();
+            all
+        }
+    }
+
+    fn two_machines() -> (Machine, Machine, Vec<u8>) {
+        let (_d, path) = tmp();
+        let mut v = Vault::create(&path, "pw", KdfParams::insecure_fast()).unwrap();
+        v.add_item_default(Item::new(ItemKind::Login, "shared").with_secret("one"));
+        v.save().unwrap();
+        let server = Vault::read_copy(&path).unwrap();
+        let (a, b) = (Machine::from_copy(&server), Machine::from_copy(&server));
+        (a, b, server)
+    }
+
+    #[test]
+    fn two_machines_that_both_changed_end_up_the_same_and_stay_quiet() {
+        let (mut a, mut b, mut server) = two_machines();
+        let shared = a.secrets()[0].0;
+        for (machine, secret) in [(&mut a, "from a"), (&mut b, "from b")] {
+            machine
+                .vault
+                .edit_item(shared, |i| i.set_secret_bytes(secret.as_bytes()))
+                .unwrap();
+            machine
+                .vault
+                .add_item_default(Item::new(ItemKind::Login, secret).with_secret(secret));
+            machine.vault.save().unwrap();
+        }
+        assert!(a.sync(&mut server));
+        assert!(b.sync(&mut server));
+        a.sync(&mut server);
+        assert_eq!(a.secrets(), b.secrets());
+        assert_eq!(a.secrets().len(), 3);
+        // Same second, so the clocks could not say: the other edit is in the
+        // history on both.
+        for machine in [&a, &b] {
+            let item = machine.vault.item(shared).unwrap();
+            let mut seen: Vec<_> = item
+                .history
+                .iter()
+                .map(|r| r.item.secret.expose())
+                .collect();
+            seen.push(item.secret.expose());
+            assert!(
+                seen.contains(&"from a") && seen.contains(&"from b"),
+                "{seen:?}"
+            );
+        }
+        assert!(!a.sync(&mut server) && !b.sync(&mut server) && !a.sync(&mut server));
+    }
+
+    #[test]
+    fn an_old_copy_served_again_undoes_nothing() {
+        let (mut a, _, mut server) = two_machines();
+        let old = server.clone();
+        a.vault
+            .add_item_default(Item::new(ItemKind::Login, "new").with_secret("x"));
+        // Slots carry whole seconds.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        a.vault
+            .change_passphrase("newer", KdfParams::insecure_fast())
+            .unwrap();
+        a.sync(&mut server);
+        let mut replayed = old;
+        let done = a.vault.reconcile(&replayed).unwrap();
+        assert!(!done.report.changed());
+        assert_eq!(a.secrets().len(), 2);
+        assert!(done.other_is_behind);
+        a.sync(&mut replayed);
+        assert_eq!(
+            Machine::from_copy_with(&replayed, "newer").secrets().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_changed_passphrase_reaches_the_other_machine_and_its_hardware_slot_stays() {
+        let (mut a, mut b, mut server) = two_machines();
+        let kek = SymKey::random().unwrap();
+        let token = b
+            .vault
+            .add_slot(
+                "key",
+                SlotFactor::Fido2 {
+                    credential_id: String::new(),
+                    salt: String::new(),
+                    rp_id: "locket".into(),
+                    user_verification: false,
+                },
+                &kek,
+            )
+            .unwrap();
+        // Slots carry whole seconds.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        a.vault
+            .change_passphrase("changed", KdfParams::insecure_fast())
+            .unwrap();
+        a.sync(&mut server);
+        assert!(b.vault.reconcile(&server).unwrap().took_passphrase);
+        let path = b.vault.path().to_owned();
+        assert!(b.vault.slots().iter().any(|s| s.id == token));
+        assert!(Vault::open(&path, "changed").is_ok());
+        assert!(matches!(
+            Vault::open(&path, "pw"),
+            Err(Error::WrongPassphrase)
+        ));
+        assert!(!b.sync(&mut server));
+    }
+
+    #[test]
+    fn a_copy_of_some_other_vault_is_refused() {
+        let (mut a, _, _) = two_machines();
+        let (_, _, unrelated) = two_machines();
+        let before = a.secrets();
+        assert!(a.vault.reconcile(&unrelated).is_err());
+        assert!(a.vault.reconcile(b"<html>").is_err());
+        assert_eq!(a.secrets(), before);
+        assert!(Vault::install_copy(a.vault.path(), &unrelated).is_err());
     }
 
     #[test]

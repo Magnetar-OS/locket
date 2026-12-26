@@ -16,9 +16,10 @@
 //! - **Items live on both sides**: the newer `modified` wins. If their
 //!   contents actually differ, the loser is kept as a revision in the
 //!   winner's history — the merge never silently discards an edit, it files
-//!   it. On a tie, the side being merged *into* wins, which only matters
-//!   when the contents differ under equal timestamps (a fork the clocks
-//!   cannot arbitrate; the loser still lands in history).
+//!   it. Two edits in the same second are a tie the clocks cannot arbitrate:
+//!   an arbitrary but fixed comparison of the two copies decides, the same
+//!   one wherever the merge runs, so both machines keep the same winner. The
+//!   loser still lands in history.
 //! - **Live here, trashed there**: whichever event is newer wins. A deletion
 //!   after the last edit propagates; an edit after the deletion resurrects.
 //! - **Only on one side**: kept — as live or as trashed, wherever it was.
@@ -74,6 +75,16 @@ impl MergeReport {
     pub fn changed(&self) -> bool {
         *self != Self::default()
     }
+
+    /// Whether the merge left the vault different from how it was. Attachments
+    /// that were dropped are worth telling somebody about and are not that.
+    pub(crate) fn wrote(&self) -> bool {
+        Self {
+            attachments_dropped: 0,
+            ..*self
+        }
+        .changed()
+    }
 }
 
 impl std::fmt::Display for MergeReport {
@@ -102,7 +113,7 @@ pub fn merge(data: &mut VaultData, other: VaultData) -> MergeReport {
     for c in &other.collections {
         match data.collection_mut(c.id) {
             Some(ours) => {
-                if c.modified > ours.modified {
+                if (c.modified, &c.label, &c.alias) > (ours.modified, &ours.label, &ours.alias) {
                     ours.label = c.label.clone();
                     ours.alias = c.alias.clone();
                     ours.modified = c.modified;
@@ -142,7 +153,7 @@ fn merge_live_item(
     // Live on both sides?
     if let Some((ours_collection, ours)) = data.find_item(theirs.id) {
         let ours_collection = ours_collection.id;
-        if theirs.modified > ours.modified {
+        if is_newer(theirs, ours) {
             // Their edit is newer: replace ours, filing our state in their
             // history, and follow their collection placement.
             let ours = data
@@ -157,7 +168,7 @@ fn merge_live_item(
                 .push(winner);
             report.updated += 1;
         } else {
-            // Ours is newer (or the fork tied): keep ours, file theirs.
+            // Ours is newer: keep ours, file theirs.
             let id = theirs.id;
             if let Some(ours) = data
                 .collection_mut(ours_collection)
@@ -242,11 +253,25 @@ fn merge_trashed_item(data: &mut VaultData, t: TrashedItem, report: &mut MergeRe
     }
 }
 
+/// Whether `a` is the edit that wins over `b`. See the module docs for ties.
+fn is_newer(a: &Item, b: &Item) -> bool {
+    if a.modified != b.modified {
+        return a.modified > b.modified;
+    }
+    // History is left out: it is merged, whichever side wins.
+    let content = |item: &Item| {
+        let mut bare = item.snapshot();
+        bare.attachments = item.attachments.clone();
+        serde_json::to_vec(&bare).ok()
+    };
+    content(a) > content(b)
+}
+
 /// Leave the more recently edited of two copies of a trashed item in its trash
 /// entry, with the other filed into its history. A deletion decides whether
 /// the item is gone, not which edit a restore brings back.
 fn keep_newer(kept: &mut Item, other: &Item, report: &mut MergeReport) {
-    if other.modified > kept.modified {
+    if is_newer(other, kept) {
         let older = std::mem::replace(kept, other.clone());
         absorb_loser(kept, &older, report);
     } else {
