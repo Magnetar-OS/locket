@@ -1,3 +1,8 @@
 allowBuilds:
   esbuild: true
   workerd: true
+# pnpm waits a day before it takes a new release, in case it was hijacked.
+# entro-auth is ours, and is wanted as soon as it is out; nothing else is exempt.
+minimumReleaseAgeExclude:
+  - entro-auth
+  - '@entro-auth/*'
