@@ -9,18 +9,35 @@ const HOST: &str = "com.magnetaros.locket";
 /// Firefox knows the extension by the id in its manifest.
 const FIREFOX_ID: &str = "locket@magnetaros.com";
 
-/// Each browser's folder in `~/Library/Application Support`. One that is not
-/// there is a browser that is not installed.
-const BROWSERS: [(&str, &str); 9] = [
-    ("Google Chrome", "Google/Chrome"),
-    ("Google Chrome Beta", "Google/Chrome Beta"),
-    ("Google Chrome Dev", "Google/Chrome Dev"),
-    ("Google Chrome Canary", "Google/Chrome Canary"),
-    ("Chromium", "Chromium"),
-    ("Brave", "BraveSoftware/Brave-Browser"),
-    ("Microsoft Edge", "Microsoft Edge"),
-    ("Vivaldi", "Vivaldi"),
-    ("Firefox", "Mozilla"),
+/// Each browser's folder in `~/Library/Application Support`, and the one it
+/// reads manifests from. A browser whose own folder is not there is not
+/// installed, or was never opened.
+const BROWSERS: [(&str, &str, &str); 9] = [
+    ("Google Chrome", "Google/Chrome", "Google/Chrome"),
+    (
+        "Google Chrome Beta",
+        "Google/Chrome Beta",
+        "Google/Chrome Beta",
+    ),
+    (
+        "Google Chrome Dev",
+        "Google/Chrome Dev",
+        "Google/Chrome Dev",
+    ),
+    (
+        "Google Chrome Canary",
+        "Google/Chrome Canary",
+        "Google/Chrome Canary",
+    ),
+    ("Chromium", "Chromium", "Chromium"),
+    (
+        "Brave",
+        "BraveSoftware/Brave-Browser",
+        "BraveSoftware/Brave-Browser",
+    ),
+    ("Microsoft Edge", "Microsoft Edge", "Microsoft Edge"),
+    ("Vivaldi", "Vivaldi", "Vivaldi"),
+    ("Firefox", "Firefox", "Mozilla"),
 ];
 
 /// The id Chromium gives an unpacked extension loaded from `folder`.
@@ -53,9 +70,9 @@ pub fn set_up(
     }
 
     let mut done = Vec::new();
-    for (name, folder) in BROWSERS {
-        let support = home.join("Library/Application Support").join(folder);
-        if !support.is_dir() {
+    let support = home.join("Library/Application Support");
+    for (name, own, reads) in BROWSERS {
+        if !support.join(own).is_dir() {
             continue;
         }
         let mut manifest = serde_json::json!({
@@ -69,7 +86,7 @@ pub fn set_up(
         } else {
             manifest["allowed_origins"] = origins.clone().into();
         }
-        let hosts = support.join("NativeMessagingHosts");
+        let hosts = support.join(reads).join("NativeMessagingHosts");
         let file = hosts.join(format!("{HOST}.json"));
         std::fs::create_dir_all(&hosts)
             .and_then(|()| std::fs::write(&file, format!("{manifest:#}\n")))
@@ -87,7 +104,7 @@ mod tests {
     fn only_browsers_that_are_there_are_set_up() {
         let home = tempfile::tempdir().unwrap();
         let support = home.path().join("Library/Application Support");
-        for folder in ["Google/Chrome", "Mozilla"] {
+        for folder in ["Google/Chrome", "Firefox"] {
             std::fs::create_dir_all(support.join(folder)).unwrap();
         }
         let id = "abcdefghijklmnopabcdefghijklmnop";

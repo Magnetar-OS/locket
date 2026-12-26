@@ -15,5 +15,6 @@ let package = Package(
             // By path: `-llocket_mac` would take a dylib over the archive.
             linkerSettings: [.unsafeFlags(["\(rust)/liblocket_mac.a"])]
         ),
+        .testTarget(name: "LocketTests", dependencies: ["Locket"]),
     ]
 )

@@ -129,7 +129,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let creating = !FileManager.default.fileExists(atPath: vault.path)
         var problem: String?
         while !engine.isUnlocked {
-            guard let passphrase = askPassphrase(creating: creating, problem: problem) else { break }
+            guard let passphrase = Self.askPassphrase(creating: creating, problem: problem, vault: vault)
+            else { break }
             do {
                 try creating ? engine.create(passphrase) : engine.unlock(passphrase)
             } catch {
@@ -140,7 +141,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// `nil` when it was cancelled.
-    private func askPassphrase(creating: Bool, problem: String?) -> String? {
+    static func askPassphrase(creating: Bool, problem: String?, vault: URL) -> String? {
         let alert = NSAlert()
         alert.messageText = creating ? "Create a vault" : "Unlock your vault"
         alert.informativeText = problem ?? (creating
@@ -170,7 +171,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if mismatch || first.stringValue.isEmpty {
                 return askPassphrase(
                     creating: true,
-                    problem: mismatch ? "The two did not match." : "The passphrase cannot be empty.")
+                    problem: mismatch ? "The two did not match." : "The passphrase cannot be empty.",
+                    vault: vault)
             }
         }
         return first.stringValue
