@@ -11,16 +11,23 @@ use locket_core::Vault;
 use locket_core::crypto::KdfParams;
 use locket_core::model::{Item, ItemKind};
 use locket_sync::{Account, Error, Login, Outcome, sync};
+use tokio::sync::{Mutex, MutexGuard};
+
+/// One server at a time. Wrangler looks for a free port and only then takes
+/// it, so two starting together can settle on the same one.
+static TURN: Mutex<()> = Mutex::const_new(());
 
 struct Server {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
     url: String,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Server {
-    fn start() -> Self {
+    async fn start() -> Self {
+        let turn = TURN.lock().await;
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../sync-server");
         let mut child = Command::new("node")
             .arg("test/serve.ts")
@@ -34,6 +41,7 @@ impl Server {
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
             url: String::new(),
+            _turn: turn,
         };
         server.url = server.line();
         assert!(server.url.starts_with("http"), "{:?}", server.url);
@@ -120,7 +128,7 @@ impl Machine {
 #[tokio::test]
 #[ignore = "needs node, and `pnpm install` in sync-server/"]
 async fn two_machines_stay_in_step_through_the_server() {
-    let mut server = Server::start();
+    let mut server = Server::start().await;
     let mut a = Machine::sign_in(&mut server).await;
     let mut b = Machine::sign_in(&mut server).await;
 
@@ -200,7 +208,7 @@ async fn two_machines_stay_in_step_through_the_server() {
 #[tokio::test]
 #[ignore = "needs node, and `pnpm install` in sync-server/"]
 async fn a_refused_code_signs_nobody_in() {
-    let mut server = Server::start();
+    let mut server = Server::start().await;
     let login = Login::begin(&server.url).await.unwrap();
     server.decide("deny", &login.code);
     assert!(matches!(login.finish().await, Err(Error::Refused)));
