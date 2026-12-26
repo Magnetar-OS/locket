@@ -90,7 +90,7 @@
     <!-- Kept in step with `version` in Cargo.toml: the About page reads the
          crate's version, and two numbers that disagree are a bug report nobody
          can act on. -->
-    <release version="3.2.8" date="2026-12-22"> <!-- x-release-kit-version-date -->
+    <release version="3.2.9" date="2026-12-26"> <!-- x-release-kit-version-date -->
       <description>
         <p>An application asking for a secret gets a small unlock dialog instead of taking over the main window, and Locket ships an icon at every size.</p>
       </description>

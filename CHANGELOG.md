@@ -4,6 +4,8 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 ## [Unreleased]
 
+## [3.2.9] - 2026-12-26
+
 ### Changed
 
 - Rebuilt against the current COSMIC libraries (libcosmic `ea55b48`).
@@ -1029,7 +1031,8 @@ scripts/locket-setup            # reinstalls under the new id
 - `ssh-add -x` and `-X` work: the lock passphrase is kept and compared in
   constant time.
 
-[Unreleased]: https://github.com/Magnetar-OS/locket/compare/v3.2.8...HEAD
+[Unreleased]: https://github.com/Magnetar-OS/locket/compare/v3.2.9...HEAD
+[3.2.9]: https://github.com/Magnetar-OS/locket/compare/v3.2.8...v3.2.9
 [3.2.8]: https://github.com/Magnetar-OS/locket/compare/v3.2.7...v3.2.8
 [3.2.7]: https://github.com/Magnetar-OS/locket/compare/v3.2.6...v3.2.7
 [3.2.6]: https://github.com/Magnetar-OS/locket/compare/v3.2.5...v3.2.6
