@@ -68,6 +68,52 @@ jobs:
       - run: cargo build -p locket-cosmic -p locket-applet
       - run: cargo test -p locket-cosmic -p locket-applet
 
+  # The sync server, and two machines syncing through it. Everything runs on
+  # the runner under `wrangler dev`; no Cloudflare account is involved.
+  sync:
+    name: Sync server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: Swatinem/rust-cache@v2
+      - name: Install
+        working-directory: sync-server
+        run: pnpm install --frozen-lockfile
+      - name: Types
+        working-directory: sync-server
+        run: pnpm check
+      - name: Server
+        working-directory: sync-server
+        run: pnpm test
+      - name: Two machines
+        run: cargo test -p locket-sync -- --ignored
+
+  # The menu bar app and the Rust under it. The dialog tests put real windows
+  # up and press their buttons.
+  macos:
+    name: macOS app
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test -p locket-mac -p locket-web -p locket-sync
+      - name: Clippy
+        run: cargo clippy -p locket-mac --all-targets -- -D warnings
+      - name: Build the app
+        run: macos/build-app.sh
+      - name: Dialogs
+        working-directory: macos
+        run: LOCKET_RUST_LIB="$PWD/../target/release" swift test
+
   # A bounded pass over the fuzz targets: sixty seconds each over the four
   # places untrusted bytes enter (vault file, agent wire, session transport,
   # importers). Not a soak — that runs longer and elsewhere — but enough to
