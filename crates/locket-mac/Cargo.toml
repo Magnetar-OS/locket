@@ -25,10 +25,12 @@ path = "src/bin/host.rs"
 
 [dependencies]
 locket-core.workspace = true
+locket-sync.workspace = true
 locket-web.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true

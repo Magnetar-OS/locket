@@ -116,6 +116,16 @@ impl Engine {
         failed.map_or(Ok(()), Err)
     }
 
+    /// Merge another machine's copy of the vault, and say whether that copy is
+    /// now behind. `None` when the vault is locked. Not a use of the vault: it
+    /// happens every minute, and would keep it from ever locking.
+    pub fn reconcile(&self, copy: &[u8]) -> Result<Option<bool>, Error> {
+        match self.open().vault.as_mut() {
+            Some(vault) => Ok(Some(vault.reconcile(copy)?.other_is_behind)),
+            None => Ok(None),
+        }
+    }
+
     /// Answer the browser extension.
     pub fn answer(&self, request: Request) -> Response {
         if request == Request::Status {

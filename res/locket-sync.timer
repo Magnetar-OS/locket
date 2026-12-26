@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync the locket vault every few minutes
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=3min
+
+[Install]
+WantedBy=timers.target

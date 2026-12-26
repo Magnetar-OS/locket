@@ -4069,11 +4069,13 @@ name = "locket-cli"
 version = "3.2.9"
 dependencies = [
  "clap",
+ "dirs",
  "locket-core",
  "locket-fido",
  "locket-hibp",
  "locket-import",
  "locket-secret",
+ "locket-sync",
  "locket-tpm",
  "rpassword",
  "serde_json",
@@ -4221,11 +4223,13 @@ name = "locket-mac"
 version = "3.2.9"
 dependencies = [
  "locket-core",
+ "locket-sync",
  "locket-web",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
  "tracing",
  "uuid",
  "zeroize",
@@ -4285,6 +4289,22 @@ dependencies = [
  "url",
  "uuid",
  "zbus 6.9.0",
+ "zeroize",
+]
+
+[[package]]
+name = "locket-sync"
+version = "3.2.9"
+dependencies = [
+ "locket-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "url",
  "zeroize",
 ]
 
@@ -6010,6 +6030,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -9271,6 +9293,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

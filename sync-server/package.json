@@ -1,0 +1,23 @@
+{
+  "name": "locket-sync-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "generate": "entro-auth generate --config schema.ts --output migrations/0001_auth.sql --yes",
+    "check": "tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@entro-auth/cloudflare": "^2.5.0",
+    "entro-auth": "^2.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@entro-auth/cli": "^2.5.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

@@ -24,10 +24,13 @@ pub trait Manager {
     fn cancel_unlock(&self) -> zbus::Result<()>;
     /// Tell the daemon its copy of the vault file is out of date.
     fn reload(&self) -> zbus::Result<bool>;
+    /// Merge another machine's copy of the vault file into the vault: whether
+    /// that copy is now behind, and what the merge did.
+    fn reconcile(&self, copy: &[u8]) -> zbus::Result<(bool, String)>;
     /// Set the daemon's idle timeout, in seconds. 0 turns it off.
     fn set_auto_lock(&self, seconds: u64) -> zbus::Result<()>;
 
-    /// Make a passkey; see [`crate::passkey`] for the JSON both ways.
+    /// Make a passkey; see [`locket_web::passkey`] for the JSON both ways.
     fn create_passkey(&self, request: &str) -> zbus::Result<String>;
     /// Sign in with a passkey.
     fn use_passkey(&self, request: &str) -> zbus::Result<String>;

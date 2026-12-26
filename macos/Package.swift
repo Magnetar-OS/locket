@@ -13,7 +13,13 @@ let package = Package(
             name: "Locket",
             dependencies: ["CLocket"],
             // By path: `-llocket_mac` would take a dylib over the archive.
-            linkerSettings: [.unsafeFlags(["\(rust)/liblocket_mac.a"])]
+            linkerSettings: [
+                .unsafeFlags(["\(rust)/liblocket_mac.a"]),
+                // For checking the sync server's certificate the system's way.
+                .linkedFramework("Security"),
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("SystemConfiguration"),
+            ]
         ),
         .testTarget(name: "LocketTests", dependencies: ["Locket"]),
     ]

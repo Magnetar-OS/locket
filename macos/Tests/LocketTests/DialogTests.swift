@@ -84,7 +84,8 @@ final class DialogTests: XCTestCase {
 /// The whole app but its menu, for a browser to be driven against:
 /// `LOCKET_E2E_VAULT` is a vault to open with the passphrase `pw`, and
 /// `LOCKET_HOST_SOCKET` where to answer. Every question is allowed, by
-/// pressing its button, until the file named by `LOCKET_E2E_STOP` appears.
+/// pressing its button. With `LOCKET_E2E_SERVER` it first signs in to that sync
+/// server, printing the page to approve it on. All of it until the file named by `LOCKET_E2E_STOP` appears.
 @MainActor
 final class BrowserSession: XCTestCase {
     func testServeABrowser() throws {
@@ -94,11 +95,19 @@ final class BrowserSession: XCTestCase {
         }
         _ = NSApplication.shared.setActivationPolicy(.accessory)
         let engine = try Engine(vault: URL(fileURLWithPath: vault))
+        if let server = environment["LOCKET_E2E_SERVER"], engine.syncServer == nil {
+            print("APPROVE", try engine.beginSync(with: server).page.absoluteString)
+            fflush(stdout)
+            try engine.finishSync()
+        }
+        try engine.sync()
         if FileManager.default.fileExists(atPath: vault) {
             try engine.unlock("pw")
         } else {
             try engine.create("pw")
         }
+        // As the app does, when the test signed this folder in to a server.
+        try engine.sync()
         var asked = 0
         let presser = Timer(timeInterval: 0.2, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -114,6 +123,7 @@ final class BrowserSession: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         }
         presser.invalidate()
+        try engine.sync()
         print("QUESTIONS ASKED", asked)
     }
 }

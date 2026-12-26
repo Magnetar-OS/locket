@@ -1,0 +1,23 @@
+[Unit]
+Description=Sync the locket vault with its server
+Documentation=https://github.com/Magnetar-OS/locket
+# Nothing to do until somebody runs `locket-cli sync login`.
+ConditionPathExists=%E/locket/sync.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/locket-cli sync run
+
+# It reads the sealed vault file, talks to the sync server, and hands what
+# comes back to locketd. It never holds the vault's key.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitCORE=0

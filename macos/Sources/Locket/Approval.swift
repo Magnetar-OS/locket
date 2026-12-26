@@ -112,8 +112,10 @@ extension NSAlert {
         window.sharingType = .none
         NSApp.activate(ignoringOtherApps: true)
         let timer = seconds.map { seconds in
-            let timer = Timer(timeInterval: seconds, repeats: false) { _ in
-                MainActor.assumeIsolated { NSApp.abortModal() }
+            let timer = Timer(timeInterval: seconds, repeats: false) { [window] _ in
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow === window { NSApp.abortModal() }
+                }
             }
             RunLoop.main.add(timer, forMode: .common)
             return timer

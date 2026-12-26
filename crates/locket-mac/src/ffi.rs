@@ -15,20 +15,24 @@ use zeroize::Zeroizing;
 use crate::browsers;
 use crate::engine::{Engine, IDLE_LIMIT};
 use crate::socket;
+use crate::sync::Sync;
 
 /// Puts a question, as JSON, to the person. Returns which of its choices they
 /// allowed, or a negative number for no. Called from threads of this library.
 pub type Ask = unsafe extern "C" fn(context: *mut c_void, question: *const c_char) -> i32;
 
 /// What the app holds on to.
-pub struct Handle(Arc<Engine>);
+pub struct Handle {
+    engine: Arc<Engine>,
+    sync: Sync,
+}
 
 struct Context(*mut c_void);
 // SAFETY: the pointer is only ever handed back to the app's own callback,
 // which `locket_start` requires to be callable from any thread.
 unsafe impl Send for Context {}
 // SAFETY: as above.
-unsafe impl Sync for Context {}
+unsafe impl std::marker::Sync for Context {}
 
 impl Context {
     fn get(&self) -> *mut c_void {
@@ -64,10 +68,12 @@ pub unsafe extern "C" fn locket_start(
         let engine = Arc::new(Engine::new(PathBuf::from(path), Box::new(put)));
         let socket = socket::path().ok_or("this user has no home folder")?;
         socket::serve(&socket, engine.clone()).map_err(|e| e.to_string())?;
-        Ok(engine)
+        // Beside the socket: this machine's, and never in the vault's folder.
+        let sync = Sync::new(engine.clone(), socket.with_file_name("sync.json"))?;
+        Ok(Handle { engine, sync })
     });
     match started {
-        Ok(engine) => Box::into_raw(Box::new(Handle(engine))),
+        Ok(handle) => Box::into_raw(Box::new(handle)),
         Err(reason) => {
             // SAFETY: the caller passed a valid place for a pointer.
             unsafe { *error = give(reason) };
@@ -84,7 +90,7 @@ pub unsafe extern "C" fn locket_start(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn locket_is_unlocked(handle: *const Handle) -> bool {
     // SAFETY: the caller passed a live handle, and handles are never freed.
-    unsafe { &*handle }.0.is_unlocked()
+    unsafe { &*handle }.engine.is_unlocked()
 }
 
 /// Open the vault. Takes as long as Argon2id does.
@@ -100,7 +106,7 @@ pub unsafe extern "C" fn locket_unlock(
     length: usize,
 ) -> *mut c_char {
     // SAFETY: as the caller promised.
-    let (engine, passphrase) = unsafe { (&(*handle).0, secret(passphrase, length)) };
+    let (engine, passphrase) = unsafe { (&(*handle).engine, secret(passphrase, length)) };
     outcome(passphrase.and_then(|p| engine.unlock(&p).map_err(|e| e.to_string())))
 }
 
@@ -116,7 +122,7 @@ pub unsafe extern "C" fn locket_create(
     length: usize,
 ) -> *mut c_char {
     // SAFETY: as the caller promised.
-    let (engine, passphrase) = unsafe { (&(*handle).0, secret(passphrase, length)) };
+    let (engine, passphrase) = unsafe { (&(*handle).engine, secret(passphrase, length)) };
     outcome(passphrase.and_then(|p| engine.create(&p).map_err(|e| e.to_string())))
 }
 
@@ -128,7 +134,7 @@ pub unsafe extern "C" fn locket_create(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn locket_lock(handle: *const Handle) {
     // SAFETY: as the caller promised.
-    unsafe { &*handle }.0.lock();
+    unsafe { &*handle }.engine.lock();
 }
 
 /// To be called every few seconds. See [`Engine::tick`].
@@ -139,7 +145,7 @@ pub unsafe extern "C" fn locket_lock(handle: *const Handle) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn locket_tick(handle: *const Handle) -> *mut c_char {
     // SAFETY: as the caller promised.
-    let engine = unsafe { &(*handle).0 };
+    let engine = unsafe { &(*handle).engine };
     outcome(engine.tick(IDLE_LIMIT).map_err(|e| e.to_string()))
 }
 
@@ -174,6 +180,90 @@ pub unsafe extern "C" fn locket_set_up_browsers(
             std::ptr::null_mut()
         }
     }
+}
+
+/// The sync server this Mac is signed in to, or null.
+///
+/// # Safety
+///
+/// `handle` came from [`locket_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn locket_sync_server(handle: *const Handle) -> *mut c_char {
+    // SAFETY: as the caller promised.
+    match unsafe { &(*handle).sync }.server() {
+        Some(server) => give(server),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Start signing in to `server`. Returns the code to show and, on the next
+/// line, the page to open; null with the reason in `error` when it failed.
+///
+/// # Safety
+///
+/// `handle` came from [`locket_start`], `server` is a valid C string and
+/// `error` a valid place for a pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn locket_sync_begin(
+    handle: *const Handle,
+    server: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    // SAFETY: as the caller promised.
+    let (sync, server) = unsafe { (&(*handle).sync, text(server)) };
+    match server.and_then(|server| sync.begin(&server)) {
+        Ok((code, page)) => give(format!("{code}\n{page}")),
+        Err(reason) => {
+            // SAFETY: the caller passed a valid place for a pointer.
+            unsafe { *error = give(reason) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Wait until the code [`locket_sync_begin`] gave is approved, for as long as
+/// it is good or until [`locket_sync_cancel`].
+///
+/// # Safety
+///
+/// `handle` came from [`locket_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn locket_sync_finish(handle: *const Handle) -> *mut c_char {
+    // SAFETY: as the caller promised.
+    outcome(unsafe { &(*handle).sync }.finish())
+}
+
+/// Stop waiting for a code to be approved.
+///
+/// # Safety
+///
+/// `handle` came from [`locket_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn locket_sync_cancel(handle: *const Handle) {
+    // SAFETY: as the caller promised.
+    unsafe { &(*handle).sync }.cancel();
+}
+
+/// Sync once, if this Mac is signed in anywhere. Takes as long as the network.
+///
+/// # Safety
+///
+/// `handle` came from [`locket_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn locket_sync_run(handle: *const Handle) -> *mut c_char {
+    // SAFETY: as the caller promised.
+    outcome(unsafe { &(*handle).sync }.run())
+}
+
+/// Sign out of the sync server. The vault stays, here and there.
+///
+/// # Safety
+///
+/// `handle` came from [`locket_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn locket_sync_sign_out(handle: *const Handle) -> *mut c_char {
+    // SAFETY: as the caller promised.
+    outcome(unsafe { &(*handle).sync }.sign_out())
 }
 
 /// Free a string this library returned. Null is fine.

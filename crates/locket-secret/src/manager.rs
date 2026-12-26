@@ -29,6 +29,7 @@ use tokio::sync::Mutex;
 use zbus::object_server::SignalEmitter;
 use zbus::{ObjectServer, fdo, interface};
 
+use crate::error::SecretError;
 use crate::frontend::{self, CONFIRM_TIMEOUT, Question};
 use crate::service::{
     LockReason, PromptRequest, ServiceState, SharedState, item_path, parse_item_path, sync_objects,
@@ -311,6 +312,37 @@ impl Manager {
             .await
             .map_err(fdo::Error::from)?;
         Ok(reloaded)
+    }
+
+    /// Bring the vault and another machine's copy of it together, and save.
+    /// `copy` is that copy's file. Returns whether the copy is now behind, and
+    /// what the merge did, for a person to read.
+    ///
+    /// Safe to take from any caller: a file not sealed with this vault's key
+    /// is refused, and an old copy of this vault cannot undo anything.
+    ///
+    /// A locked vault answers `org.freedesktop.Secret.Error.IsLocked`.
+    ///
+    /// Does not count as using the vault. It is called on a timer, and would
+    /// keep a vault from ever locking itself.
+    async fn reconcile(
+        &self,
+        copy: Vec<u8>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> Result<(bool, String), SecretError> {
+        let done = {
+            let mut state = self.state.lock().await;
+            let vault = state.vault.as_mut().ok_or(crate::Error::Locked)?;
+            let done = vault.reconcile(&copy).map_err(crate::Error::from)?;
+            state.notify_opened();
+            done
+        };
+        // Saved by now, so a tree that would not refresh is no failure.
+        if let Err(e) = sync_objects(server, &self.state).await {
+            tracing::warn!("could not publish what was merged: {e}");
+        }
+        tracing::info!("reconciled with another copy: {}", done.report);
+        Ok((done.other_is_behind, done.report.to_string()))
     }
 
     /// Make a passkey for a site: [`CreateRequest`] in, [`Outcome`] out, both

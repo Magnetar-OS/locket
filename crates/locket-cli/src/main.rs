@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod launcher;
+mod sync;
 
 use std::path::PathBuf;
 
@@ -62,6 +63,9 @@ enum Command {
     /// opens the vault file.
     #[command(subcommand, hide = true)]
     Launcher(LauncherCommand),
+    /// Keep the vault in step with your other machines through a sync server.
+    #[command(subcommand)]
+    Sync(sync::SyncCommand),
     /// List items, optionally filtered.
     List {
         /// Substring match on label, tags and non-secret fields.
@@ -519,6 +523,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Sync hands the merging to locketd, which has the vault open.
+    if let Command::Sync(command) = &args.command {
+        let path = match &args.vault {
+            Some(path) => path.clone(),
+            None => Vault::default_path()?,
+        };
+        return tokio::runtime::Runtime::new()?.block_on(sync::run(command, &path));
+    }
+
     // Generation needs no vault, so handle it before asking for a passphrase.
     if let Command::Generate { length, no_symbols } = &args.command {
         let recipe = PasswordRecipe {
@@ -621,7 +634,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     match args.command {
-        Command::Generate { .. } | Command::Launcher(_) => unreachable!("handled above"),
+        Command::Generate { .. } | Command::Launcher(_) | Command::Sync(_) => {
+            unreachable!("handled above")
+        }
 
         Command::Init => {
             if path.exists() {

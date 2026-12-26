@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync the locket vault when it changes
+
+[Path]
+PathChanged=%D/locket/default.vault
+
+[Install]
+WantedBy=default.target

@@ -19,6 +19,7 @@ members = [
     "crates/locket-nmh",
     "crates/locket-web",
     "crates/locket-mac",
+    "crates/locket-sync",
 ]
 
 [workspace.package]
@@ -38,6 +39,7 @@ authors = ["Dominikos Pritis <dominikos.pritis@gmail.com>"]
 locket-core = { path = "crates/locket-core", version = "3.2.9" }
 locket-ipc = { path = "crates/locket-ipc", version = "3.2.9" }
 locket-hibp = { path = "crates/locket-hibp", version = "3.2.9" }
+locket-sync = { path = "crates/locket-sync", version = "3.2.9" }
 locket-web = { path = "crates/locket-web", version = "3.2.9" }
 locket-secret = { path = "crates/locket-secret", version = "3.2.9" }
 locket-import = { path = "crates/locket-import", version = "3.2.9" }
@@ -82,7 +84,8 @@ base64ct = { version = "1.8", features = ["alloc"] }
 # I/O, so it is allowed into locket-core (behind its `health` feature).
 zxcvbn = "3.1"
 # The one network client in the workspace, used only by locket-hibp for the
-# opt-in Have I Been Pwned range check. rustls so nothing links OpenSSL for
+# opt-in Have I Been Pwned range check and by locket-sync, which does nothing
+# until somebody signs in to a sync server. rustls so nothing links OpenSSL for
 # it; no default features so no cookie jar, no proxy discovery, no surprises.
 # `rustls` verifies through rustls-platform-verifier, i.e. against the
 # system trust store, so an enterprise or user-added root works here the same

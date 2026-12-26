@@ -38,6 +38,27 @@ final class Engine: @unchecked Sendable {
 
     func tick() throws { try check(locket_tick(handle)) }
 
+    /// The sync server this Mac is signed in to.
+    var syncServer: String? { take(locket_sync_server(handle)) }
+
+    /// Start signing in: the code to show, and the page to approve it on.
+    func beginSync(with server: String) throws -> (code: String, page: URL) {
+        var error: UnsafeMutablePointer<CChar>?
+        let answer = take(locket_sync_begin(handle, server, &error))
+        guard let lines = answer?.split(separator: "\n"), lines.count == 2, let page = URL(string: String(lines[1]))
+        else {
+            throw EngineError(errorDescription: take(error) ?? "The sync server's answer makes no sense.")
+        }
+        return (String(lines[0]), page)
+    }
+
+    /// Blocks until the code is approved, or `cancelSync`.
+    func finishSync() throws { try check(locket_sync_finish(handle)) }
+    func cancelSync() { locket_sync_cancel(handle) }
+    /// Blocks for as long as the network takes.
+    func sync() throws { try check(locket_sync_run(handle)) }
+    func signOutOfSync() throws { try check(locket_sync_sign_out(handle)) }
+
     static func setUpBrowsers(host: String, extensionFolder: String, otherID: String) throws -> [String] {
         var error: UnsafeMutablePointer<CChar>?
         guard let names = take(locket_set_up_browsers(host, extensionFolder, otherID, &error)) else {

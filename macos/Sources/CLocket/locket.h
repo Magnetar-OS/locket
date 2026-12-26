@@ -25,4 +25,11 @@ char *_Nullable locket_tick(const LocketHandle *_Nonnull handle);
 char *_Nullable locket_set_up_browsers(const char *_Nonnull host, const char *_Nonnull extension,
                                        const char *_Nonnull other_id,
                                        char *_Nullable *_Nonnull error);
+char *_Nullable locket_sync_server(const LocketHandle *_Nonnull handle);
+char *_Nullable locket_sync_begin(const LocketHandle *_Nonnull handle, const char *_Nonnull server,
+                                  char *_Nullable *_Nonnull error);
+char *_Nullable locket_sync_finish(const LocketHandle *_Nonnull handle);
+void locket_sync_cancel(const LocketHandle *_Nonnull handle);
+char *_Nullable locket_sync_run(const LocketHandle *_Nonnull handle);
+char *_Nullable locket_sync_sign_out(const LocketHandle *_Nonnull handle);
 void locket_string_free(char *_Nullable string);

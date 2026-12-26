@@ -8,8 +8,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var engine: Engine!
-    /// Why the last look at the vault's file went wrong.
-    private var trouble: String?
+    /// Why the last look at the vault's file, or the last sync, went wrong.
+    private var fileTrouble: String?
+    private var syncTrouble: String?
+    private var trouble: String? { fileTrouble ?? syncTrouble }
+    private var lastSync: Date?
+    /// Syncing waits for the network, so it has a thread of its own.
+    private let syncing = DispatchQueue(label: "com.magnetaros.locket.sync")
 
     static func main() {
         // No core dump of a process that holds the vault's key. The hardened
@@ -50,6 +55,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         timer.tolerance = 2
         RunLoop.main.add(timer, forMode: .common)
+        let minutely = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sync() }
+        }
+        minutely.tolerance = 10
+        RunLoop.main.add(minutely, forMode: .common)
         refresh()
         unlock()
     }
@@ -59,9 +69,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let engine = engine!
         let lock: @Sendable (Notification) -> Void = { [weak self] _ in
             engine.lock()
-            RunLoop.main.perform(inModes: [.common]) {
-                MainActor.assumeIsolated { self?.refresh() }
-            }
+            onMain { self?.refresh() }
         }
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -74,9 +82,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func tick() {
         do {
             try engine.tick()
-            trouble = nil
+            fileTrouble = nil
         } catch {
-            trouble = error.localizedDescription
+            fileTrouble = error.localizedDescription
         }
         refresh()
     }
@@ -105,6 +113,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(exists ? "Unlock…" : "Create Vault…", #selector(unlock), to: menu)
         }
         add("Choose Vault…", #selector(chooseVault), to: menu)
+        menu.addItem(.separator())
+        if let server = engine.syncServer {
+            let host = URL(string: server)?.host() ?? server
+            let when = lastSync.map { ", last synced at \($0.formatted(date: .omitted, time: .shortened))" }
+            add("Sync Now", #selector(sync), to: menu).toolTip = host + (when ?? "")
+            add("Sign Out of \(host)", #selector(signOutOfSync), to: menu)
+        } else {
+            add("Set Up Sync…", #selector(setUpSync), to: menu)
+        }
         menu.addItem(.separator())
         add("Set Up Browsers…", #selector(setUpBrowsers), to: menu)
         let login = add("Open at Login", #selector(toggleLogin), to: menu)
@@ -138,6 +155,98 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         refresh()
+        sync()
+    }
+
+    // MARK: Sync
+
+    /// Exchange the vault with the sync server, if there is one.
+    @objc private func sync() {
+        guard engine.syncServer != nil else { return }
+        let engine = engine!
+        syncing.async { [weak self] in
+            let result = Result { try engine.sync() }
+            onMain {
+                switch result {
+                case .success:
+                    self?.lastSync = Date()
+                    self?.syncTrouble = nil
+                case let .failure(error):
+                    self?.syncTrouble = "Sync: \(error.localizedDescription)"
+                }
+                self?.refresh()
+            }
+        }
+    }
+
+    @objc private func setUpSync() {
+        let alert = NSAlert()
+        alert.messageText = "Sync with your other machines"
+        alert.informativeText =
+            "Enter the address of your sync server. It stores your vault as the sealed file it is on this Mac, and cannot open it."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        let address = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        address.placeholderString = "https://"
+        address.setAccessibilityLabel("Sync server address")
+        alert.accessoryView = address
+        alert.window.initialFirstResponder = address
+        guard alert.runInFront() == .alertFirstButtonReturn else { return }
+
+        do {
+            let (code, page) = try engine.beginSync(with: address.stringValue)
+            NSWorkspace.shared.open(page)
+            try waitForApproval(of: code)
+        } catch {
+            tell("Sync was not set up", error.localizedDescription)
+            return
+        }
+        sync()
+        if !FileManager.default.fileExists(atPath: vault.path) {
+            // Wait for the vault it brings, or the menu would offer to make one.
+            syncing.sync {}
+            unlock()
+        }
+    }
+
+    private func waitForApproval(of code: String) throws {
+        let alert = NSAlert()
+        alert.messageText = code
+        alert.informativeText = "Your browser has opened the sync server. Connect this Mac there if the page shows this same code."
+        alert.addButton(withTitle: "Cancel")
+        let engine = engine!
+        let window = alert.window
+        final class Ended: @unchecked Sendable { var result: Result<Void, any Error>? }
+        let ended = Ended()
+        DispatchQueue.global().async {
+            let result = Result { try engine.finishSync() }
+            onMain {
+                ended.result = result
+                // Not whatever came up after this was cancelled.
+                if NSApp.modalWindow === window { NSApp.abortModal() }
+            }
+        }
+        alert.runInFront()
+        guard let result = ended.result else {
+            engine.cancelSync()
+            throw EngineError(errorDescription: "It was cancelled.")
+        }
+        try result.get()
+    }
+
+    @objc private func signOutOfSync() {
+        let engine = engine!
+        syncing.async { [weak self] in
+            let result = Result { try engine.signOutOfSync() }
+            onMain {
+                self?.syncTrouble = nil
+                self?.lastSync = nil
+                self?.refresh()
+                if case let .failure(error) = result {
+                    self?.tell("Signed out, but the server was not told", error.localizedDescription)
+                }
+            }
+        }
     }
 
     /// `nil` when it was cancelled.
@@ -254,5 +363,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.messageText = title
         alert.informativeText = body
         alert.runInFront()
+    }
+}
+
+/// Run `work` on the main thread, modal dialog or not. The main queue would
+/// wait for a dialog that was itself started from the main queue.
+func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+    RunLoop.main.perform(inModes: [.common]) {
+        MainActor.assumeIsolated { work() }
     }
 }
