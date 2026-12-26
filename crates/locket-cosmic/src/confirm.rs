@@ -2,8 +2,8 @@
 //!
 //! Started by whatever needs the yes — `locketd` for an SSH signature with a
 //! `confirm-each-use` key, `locket-native-host` for a password the browser
-//! extension wants to fill, `locketd` again for a passkey — as
-//! `locket --confirm-signing <key>`, `--confirm-fill <site> <entry>`,
+//! extension wants to fill, `locketd` again for a passkey or a one-time code — as
+//! `locket --confirm-signing <key>`, `--confirm-code <entry>`, `--confirm-fill <site> <entry>`,
 //! `--confirm-passkey-create <site> <account>` or
 //! `--confirm-passkey-use <site> <account>…`. It is its own process, never a
 //! hand-off to a running window, and it answers on standard output: the line
@@ -18,8 +18,8 @@ use cosmic::app::{Core, Task};
 use cosmic::prelude::*;
 use cosmic::widget;
 use locket_secret::frontend::{
-    CONFIRM_FILL_FLAG, CONFIRM_PASSKEY_CREATE_FLAG, CONFIRM_PASSKEY_USE_FLAG, CONFIRM_SIGNING_FLAG,
-    Question,
+    CONFIRM_CODE_FLAG, CONFIRM_FILL_FLAG, CONFIRM_PASSKEY_CREATE_FLAG, CONFIRM_PASSKEY_USE_FLAG,
+    CONFIRM_SIGNING_FLAG, Question,
 };
 
 use crate::fl;
@@ -41,6 +41,12 @@ pub fn question_from_args(args: &[String]) -> Option<Result<Question, String>> {
                 entry: entry.clone(),
             }),
             _ => Err(format!("{CONFIRM_FILL_FLAG} takes a site and an entry")),
+        }),
+        CONFIRM_CODE_FLAG => Some(match rest {
+            [entry] => Ok(Question::Code {
+                entry: entry.clone(),
+            }),
+            _ => Err(format!("{CONFIRM_CODE_FLAG} takes one entry")),
         }),
         CONFIRM_PASSKEY_CREATE_FLAG => Some(match rest {
             [site, account] => Ok(Question::PasskeyCreate {
@@ -202,6 +208,11 @@ impl cosmic::Application for Confirm {
                     entry = display_safe(entry),
                     site = display_safe(site)
                 ),
+            ),
+            Question::Code { entry } => (
+                "dialog-password-symbolic",
+                fl!("dialog-code-title"),
+                fl!("dialog-code-body", entry = display_safe(entry)),
             ),
             Question::PasskeyCreate { site, account } => (
                 "dialog-password-symbolic",

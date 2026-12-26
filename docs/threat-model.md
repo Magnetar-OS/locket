@@ -147,9 +147,13 @@ What is still true in this position:
   set-environment LD_PRELOAD=…`) before the dialog starts — which subverts
   the daemon itself at its next start just as well — or one that can inject
   input into the compositor.
-- **Passkeys ask first.** `Manager1.CreatePasskey` and `UsePasskey` each wait
-  for a dialog of the same kind, one at a time, and fail closed in the same
-  way. The private key is not exposed on the bus.
+- **One-time codes and passkeys ask first.** `Manager1.OneTimeCode`,
+  `CreatePasskey` and `UsePasskey` each wait for a dialog of the same kind,
+  one at a time, and fail closed in the same way. The seed and the passkey's
+  private key are not exposed on the bus, so a process that reads every
+  password through the Secret Service still lacks the second factor. It can
+  list which items have codes without asking, and it can call `UsePasskey`
+  naming any origin it likes: the dialog's site name is what you judge by.
 - **A hardware factor's key crosses the session bus once per unlock.** The
   window or the dialog has the TPM or the token release the slot's key and
   hands it to the daemon through `Manager1.UnlockWithKey`, as it hands a

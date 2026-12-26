@@ -1176,3 +1176,47 @@ async fn the_login_path_works_beside_a_hardware_factor_and_keeps_it() {
         .expect("the hardware factor was lost in the rekey");
     assert_eq!(opened.slots().len(), 2);
 }
+
+/// A code is given out only when the person allows it, and the list of items
+/// that have one gives nothing else away.
+#[tokio::test]
+async fn a_one_time_code_needs_a_yes() {
+    use locket_core::model::{Field, FieldKind, Item, ItemKind};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let allow = Arc::new(AtomicBool::new(false));
+    let answer = allow.clone();
+    let daemon = Daemon::start_with_chooser(Arc::new(move |_| {
+        let choice = answer.load(Ordering::SeqCst).then_some(0);
+        Box::pin(std::future::ready(choice))
+    }))
+    .await;
+    {
+        let mut state = daemon.state.lock().await;
+        let vault = state.vault.as_mut().unwrap();
+        vault.add_item_default(Item::new(ItemKind::Login, "Plain").with_secret("x"));
+        vault.add_item_default(Item::new(ItemKind::Login, "Bank").with_field(Field::new(
+            "totp",
+            FieldKind::Totp,
+            "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        )));
+    }
+    let connection = daemon.bus.connect().await;
+    let manager = locket_secret::client::manager_on(&connection)
+        .await
+        .unwrap();
+    let paths = manager.items_with_codes().await.unwrap();
+    assert_eq!(paths.len(), 1);
+    assert!(manager.one_time_code(&paths[0]).await.is_err());
+    allow.store(true, Ordering::SeqCst);
+    let code = manager.one_time_code(&paths[0]).await.unwrap();
+    assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
+
+    daemon
+        .state
+        .lock()
+        .await
+        .lock_vault(locket_secret::service::LockReason::Request);
+    assert!(manager.one_time_code(&paths[0]).await.is_err());
+    assert!(manager.items_with_codes().await.unwrap().is_empty());
+}

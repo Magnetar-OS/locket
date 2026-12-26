@@ -476,6 +476,14 @@ impl Item {
         self.field(field_names::PASSKEY_PRIVATE_KEY).is_some()
     }
 
+    /// The one-time code seed on this item, if it has one.
+    pub fn totp_seed(&self) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|f| f.kind == FieldKind::Totp && !f.value.is_empty())
+            .map(|f| f.value.expose())
+    }
+
     /// The subtitle shown under the label in list views.
     pub fn subtitle(&self) -> &str {
         self.field_value(field_names::USERNAME)

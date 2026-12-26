@@ -31,6 +31,10 @@ pub trait Manager {
     fn create_passkey(&self, request: &str) -> zbus::Result<String>;
     /// Sign in with a passkey.
     fn use_passkey(&self, request: &str) -> zbus::Result<String>;
+    /// Object paths of the items that have one-time codes.
+    fn items_with_codes(&self) -> zbus::Result<Vec<String>>;
+    /// One item's current code, once the person allows it.
+    fn one_time_code(&self, path: &str) -> zbus::Result<String>;
 
     #[zbus(property)]
     fn locked(&self) -> zbus::Result<bool>;

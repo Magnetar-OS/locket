@@ -56,6 +56,9 @@ pub const CONFIRM_PASSKEY_CREATE_FLAG: &str = "--confirm-passkey-create";
 /// The flag that asks the frontend about signing in with a passkey.
 pub const CONFIRM_PASSKEY_USE_FLAG: &str = "--confirm-passkey-use";
 
+/// The flag that asks the frontend about one one-time code.
+pub const CONFIRM_CODE_FLAG: &str = "--confirm-code";
+
 /// One use of a secret that needs a person's yes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
@@ -69,6 +72,8 @@ pub enum Question {
     /// Sign in to `site` with the passkey of one of these accounts. The answer
     /// says which.
     PasskeyUse { site: String, accounts: Vec<String> },
+    /// Hand out the current one-time code of the entry labelled `entry`.
+    Code { entry: String },
 }
 
 impl Question {
@@ -79,6 +84,7 @@ impl Question {
             Question::Fill { site, entry } => {
                 vec![CONFIRM_FILL_FLAG.into(), site.into(), entry.into()]
             }
+            Question::Code { entry } => vec![CONFIRM_CODE_FLAG.into(), entry.into()],
             Question::PasskeyCreate { site, account } => vec![
                 CONFIRM_PASSKEY_CREATE_FLAG.into(),
                 site.into(),

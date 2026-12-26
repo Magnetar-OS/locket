@@ -1052,8 +1052,11 @@ goes straight from the daemon to `wl-copy` (from `wl-clipboard`), marked
 sensitive so clipboard managers do not keep it, and is taken off again after
 the window's "Clear copied secrets" time — unless you have copied something
 else since, which is left alone. A locked vault answers with one row that opens
-the unlock dialog. One-time codes are not offered: they are not visible over
-the Secret Service, by design.
+the unlock dialog.
+
+An item with a one-time code offers it on Ctrl+Enter. Locket asks before giving
+one out, every time: any program in your session can read a password over the
+Secret Service, and the code is what keeps that from being a whole sign-in.
 
 ## When the vault locks
 

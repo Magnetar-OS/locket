@@ -31,11 +31,13 @@ use zbus::{ObjectServer, fdo, interface};
 
 use crate::frontend::{self, CONFIRM_TIMEOUT, Question};
 use crate::passkey::{Assertion, CreateRequest, GetRequest, Outcome, Passkey, Registration};
-use crate::service::{LockReason, PromptRequest, ServiceState, SharedState, sync_objects};
+use crate::service::{
+    LockReason, PromptRequest, ServiceState, SharedState, item_path, parse_item_path, sync_objects,
+};
 
 pub const MANAGER_PATH: &str = "/org/locket/Manager";
 
-/// How a question about a passkey reaches the person, and which of its
+/// How a question about a passkey or a one-time code reaches the person, and which of its
 /// choices they allowed.
 pub type Chooser = Arc<
     dyn Fn(Question) -> std::pin::Pin<Box<dyn Future<Output = Option<usize>> + Send>> + Send + Sync,
@@ -383,6 +385,56 @@ impl Manager {
     /// both as JSON. Asks first, like [`Manager::create_passkey`].
     async fn use_passkey(&self, request: String) -> fdo::Result<String> {
         answer(self.assert_passkey(parse(&request)?).await)
+    }
+
+    /// The object paths of the items that have one-time codes. Says which,
+    /// not what: enough for a launcher to offer the action.
+    async fn items_with_codes(&self) -> Vec<String> {
+        let state = self.state.lock().await;
+        let Some(vault) = state.vault.as_ref() else {
+            return Vec::new();
+        };
+        vault
+            .data()
+            .all_items()
+            .filter(|(_, item)| item.totp_seed().is_some())
+            .map(|(collection, item)| item_path(collection.id, item.id).to_string())
+            .collect()
+    }
+
+    /// The current one-time code of the item at `path`.
+    ///
+    /// Asks the person every time. The Secret Service hands an item's
+    /// password to any program in the session and keeps its seed to itself,
+    /// so that a password alone is not a sign-in; a code given out unasked
+    /// would undo that.
+    async fn one_time_code(&self, path: String) -> fdo::Result<String> {
+        let (_, id) = parse_item_path(&path)
+            .ok_or_else(|| fdo::Error::InvalidArgs("not an item path".into()))?;
+        let seed_of = |vault: Option<&Vault>| {
+            let item = vault
+                .ok_or_else(|| fdo::Error::AccessDenied("the vault is locked".into()))?
+                .item(id)
+                .ok_or_else(|| fdo::Error::UnknownObject("no such item".into()))?;
+            let seed = item
+                .totp_seed()
+                .ok_or_else(|| fdo::Error::Failed("the item has no one-time code".into()))?;
+            Ok::<_, fdo::Error>((
+                item.label.clone(),
+                locket_core::SecretString::from(seed.to_owned()),
+            ))
+        };
+        let (entry, _) = seed_of(self.state.lock().await.vault.as_ref())?;
+        self.choose(Question::Code { entry })
+            .await
+            .map_err(|_| fdo::Error::AccessDenied("not allowed".into()))?;
+        // Read again: the vault may have locked behind the dialog.
+        let state = self.state.lock().await;
+        state.touch();
+        let (_, seed) = seed_of(state.vault.as_ref())?;
+        locket_core::totp::Totp::parse(seed.expose())
+            .and_then(|totp| totp.code())
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
     #[zbus(property)]

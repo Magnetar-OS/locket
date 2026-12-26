@@ -8,7 +8,8 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 - A plugin for the Jump launcher: `pw` and part of a name lists matching
   items, and Enter copies the password, which leaves the clipboard after the
-  time set in the window. A locked vault shows one "Unlock Locket" row. Needs
+  time set in the window. Ctrl+Enter copies the item's one-time code, once you
+  allow it in Locket's dialog. A locked vault shows one "Unlock Locket" row. Needs
   `wl-clipboard`.
 - Passkeys. With the browser extension, a site's request to create a passkey
   or to sign in with one is answered from the vault, after a Locket dialog

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use locket_core::SecretString;
 use locket_secret::client::Status;
 use locket_secret::quick::{self, Entry};
 use serde_json::{Value, json};
@@ -24,6 +25,9 @@ const MAX_RESULTS: usize = 12;
 /// cannot be mistaken for an item.
 const UNLOCK: &str = "unlock";
 
+/// Put before an item's path to ask for its one-time code instead.
+const CODE: &str = "code:";
+
 /// Seconds a copied secret stays on the clipboard when the window's setting
 /// is unset: the default the window ships with.
 const CLIPBOARD_CLEAR_SECS: u64 = 30;
@@ -35,13 +39,20 @@ pub async fn query(text: &str) -> Result<(), Error> {
         Some(Status { locked: false, .. }) => quick::search(text.trim(), MAX_RESULTS).await,
         _ => Vec::new(),
     };
-    println!("{}", rows(status, &entries));
+    // Without the list the passwords are still worth showing.
+    let codes = match locket_secret::client::connect().await {
+        Some((_connection, manager)) if !entries.is_empty() => {
+            manager.items_with_codes().await.unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    println!("{}", rows(status, &entries, &codes));
     Ok(())
 }
 
 /// A locked vault is one row that says so, never an empty list: "nothing
 /// found" would be a false answer about what the vault holds.
-fn rows(status: Option<Status>, entries: &[Entry]) -> Value {
+fn rows(status: Option<Status>, entries: &[Entry], codes: &[String]) -> Value {
     let items = match status {
         None => vec![json!({ "title": "Locket is not running", "valid": false })],
         Some(Status { locked: true, .. }) => vec![json!({
@@ -56,12 +67,19 @@ fn rows(status: Option<Status>, entries: &[Entry]) -> Value {
         Some(_) => entries
             .iter()
             .map(|entry| {
-                json!({
+                let mut row = json!({
                     "uid": entry.path,
                     "title": entry.label,
                     "subtitle": entry.subtitle,
                     "arg": entry.path,
-                })
+                });
+                if codes.contains(&entry.path) {
+                    row["mods"] = json!({ "ctrl": {
+                        "subtitle": "Copy one-time code",
+                        "arg": format!("{CODE}{}", entry.path),
+                    }});
+                }
+                row
             })
             .collect(),
     };
@@ -78,8 +96,10 @@ pub async fn activate(arg: &str) -> Result<(), Error> {
         locket_secret::frontend::spawn_prompt()
             .map(drop)
             .map_err(|e| format!("could not open the unlock dialog: {e}").into())
+    } else if let Some(path) = arg.strip_prefix(CODE) {
+        copy_code(path).await
     } else {
-        copy(arg).await
+        copy_password(arg).await
     };
     if let Err(e) = &result
         && let Ok(connection) = zbus::Connection::session().await
@@ -89,21 +109,36 @@ pub async fn activate(arg: &str) -> Result<(), Error> {
     result
 }
 
-/// Put the secret behind `path` on the clipboard, and take it off again.
-///
-/// A Wayland selection lives as long as the process offering it, so `wl-copy`
-/// is kept in the foreground and stopped when the time is up. That also makes
-/// the clearing exact without reading the clipboard back: once something else
-/// has been copied `wl-copy` has already exited, and there is nothing of ours
-/// left to take away.
-async fn copy(path: &str) -> Result<(), Error> {
+async fn copy_password(path: &str) -> Result<(), Error> {
     let secret = quick::secret_of(path)
         .await
         .ok_or("the item could not be read, or its secret is not text")?;
     if secret.expose().is_empty() {
         return Err("the item has no password".into());
     }
+    copy(&secret).await
+}
 
+/// The daemon asks the person before it answers this.
+async fn copy_code(path: &str) -> Result<(), Error> {
+    let (_connection, manager) = locket_secret::client::connect()
+        .await
+        .ok_or("Locket is not running")?;
+    let code = manager
+        .one_time_code(path)
+        .await
+        .map_err(|e| format!("no code was given: {e}"))?;
+    copy(&code.into()).await
+}
+
+/// Put `secret` on the clipboard, and take it off again.
+///
+/// A Wayland selection lives as long as the process offering it, so `wl-copy`
+/// is kept in the foreground and stopped when the time is up. That also makes
+/// the clearing exact without reading the clipboard back: once something else
+/// has been copied `wl-copy` has already exited, and there is nothing of ours
+/// left to take away.
+async fn copy(secret: &SecretString) -> Result<(), Error> {
     let mut command = std::process::Command::new("wl-copy");
     command.arg("--foreground");
     if marks_sensitive() {
@@ -120,7 +155,6 @@ async fn copy(path: &str) -> Result<(), Error> {
         .take()
         .ok_or("wl-copy has no standard input")?
         .write_all(secret.expose().as_bytes())?;
-    drop(secret);
 
     let seconds = cosmic_config_dir().map_or(CLIPBOARD_CLEAR_SECS, |dir| clear_after(&dir));
     // Zero is the window's "never".
@@ -188,15 +222,15 @@ mod tests {
             locked: true,
             items: 0,
         });
-        let rows = rows(status, &[]);
+        let rows = rows(status, &[], &[]);
         assert_eq!(rows["items"].as_array().unwrap().len(), 1);
         assert_eq!(rows["items"][0]["arg"], UNLOCK);
     }
 
     #[test]
     fn rows_that_do_nothing_cannot_be_chosen() {
-        assert_eq!(rows(None, &[])["items"][0]["valid"], false);
-        assert_eq!(rows(UNLOCKED, &[])["items"][0]["valid"], false);
+        assert_eq!(rows(None, &[], &[])["items"][0]["valid"], false);
+        assert_eq!(rows(UNLOCKED, &[], &[])["items"][0]["valid"], false);
     }
 
     #[test]
@@ -206,7 +240,13 @@ mod tests {
             label: "GitHub \"work\"".into(),
             subtitle: "ada".into(),
         };
-        let rows = rows(UNLOCKED, std::slice::from_ref(&entry));
+        let entries = std::slice::from_ref(&entry);
+        assert!(rows(UNLOCKED, entries, &[])["items"][0]["mods"].is_null());
+        let rows = rows(UNLOCKED, entries, std::slice::from_ref(&entry.path));
+        assert_eq!(
+            rows["items"][0]["mods"]["ctrl"]["arg"],
+            format!("code:{}", entry.path)
+        );
         assert_eq!(rows["items"][0]["title"], entry.label);
         assert_eq!(rows["items"][0]["arg"], entry.path);
     }

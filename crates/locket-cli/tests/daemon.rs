@@ -266,6 +266,57 @@ async fn the_launcher_lists_labels_and_copies_the_chosen_secret() {
     );
 }
 
+/// The code is a second action on the row, and copies only after a yes.
+#[tokio::test]
+async fn the_launcher_copies_a_one_time_code_once_it_is_allowed() {
+    use locket_core::model::{Field, FieldKind, Item, ItemKind};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let allow = Arc::new(AtomicBool::new(false));
+    let answer = allow.clone();
+    let daemon = Daemon::start_with_chooser(Arc::new(move |_| {
+        let choice = answer.load(Ordering::SeqCst).then_some(0);
+        Box::pin(std::future::ready(choice))
+    }))
+    .await;
+    {
+        let mut state = daemon.state.lock().await;
+        let vault = state.vault.as_mut().unwrap();
+        vault.add_item_default(
+            Item::new(ItemKind::Login, "Bank")
+                .with_secret("hunter2")
+                .with_field(Field::new(
+                    "totp",
+                    FieldKind::Totp,
+                    "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+                )),
+        );
+        vault.save().unwrap();
+    }
+    locket_secret::service::sync_objects(daemon.server.object_server(), &daemon.state)
+        .await
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    fake_wl_copy(bin.path());
+    let settings = bin.path().join("cosmic/com.magnetaros.Locket/v1");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("clipboard_clear_seconds"), "1").unwrap();
+
+    let listed = launcher(daemon.bus.address(), bin.path(), &["query", "--", "bank"]).await;
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let code = rows["items"][0]["mods"]["ctrl"]["arg"].as_str().unwrap();
+
+    let refused = launcher(daemon.bus.address(), bin.path(), &["activate", "--", code]).await;
+    assert!(!refused.status.success());
+    assert!(!bin.path().join("copied").exists());
+
+    allow.store(true, Ordering::SeqCst);
+    let copied = launcher(daemon.bus.address(), bin.path(), &["activate", "--", code]).await;
+    assert!(copied.status.success(), "{}", stderr(&copied));
+    let text = std::fs::read_to_string(bin.path().join("copied")).unwrap();
+    assert!(text.len() == 6 && text.bytes().all(|b| b.is_ascii_digit()));
+}
+
 /// A locked vault must not look like one that holds nothing.
 #[tokio::test]
 async fn the_launcher_says_a_locked_vault_is_locked() {
