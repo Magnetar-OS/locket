@@ -40,4 +40,4 @@ uuid.workspace = true
 libc = "0.2"
 clap.workspace = true
 dirs.workspace = true
-rpassword = "7"
+rpassword = "8"

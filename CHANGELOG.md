@@ -4,6 +4,12 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 ## [Unreleased]
 
+### Changed
+
+- Built with Rust 1.101.0, now the minimum supported version (was 1.100.1).
+- Built on zbus 6.9, rpassword 8, ctap-hid-fido2 3.7 and cosmic-ext-widgets
+  1.3.5.
+
 ## [3.2.8] - 2026-12-22
 
 ### Changed

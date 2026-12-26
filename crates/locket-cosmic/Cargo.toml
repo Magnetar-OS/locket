@@ -69,7 +69,7 @@ cosmic-launch = { git = "https://github.com/pop-os/libcosmic", default-features 
 # `search_field`: libcosmic's search field with a clear button only while
 # there is text. Consumed by tag; it unifies with the libcosmic below, whose
 # default features this crate's own list already covers.
-cosmic-ext-widgets = { git = "https://github.com/Magnetar-OS/cosmic-ext-widgets.git", tag = "v1.3.4" }
+cosmic-ext-widgets = { git = "https://github.com/Magnetar-OS/cosmic-ext-widgets.git", tag = "v1.3.5" }
 
 [dependencies.libcosmic]
 # No `rev`: every COSMIC application tracks the default branch and pins the

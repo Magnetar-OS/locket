@@ -13,7 +13,7 @@ readme = "README.md"
 
 [dependencies]
 locket-core.workspace = true
-ctap-hid-fido2 = "3.6"
+ctap-hid-fido2 = "3.7"
 hkdf.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
