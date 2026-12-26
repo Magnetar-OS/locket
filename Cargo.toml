@@ -18,6 +18,7 @@ members = [
     "crates/locket-pam",
     "crates/locket-nmh",
     "crates/locket-web",
+    "crates/locket-mac",
 ]
 
 [workspace.package]

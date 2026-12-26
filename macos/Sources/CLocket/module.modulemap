@@ -1,0 +1,4 @@
+module CLocket {
+    header "locket.h"
+    export *
+}

@@ -4129,6 +4129,7 @@ dependencies = [
  "locket-import",
  "locket-secret",
  "locket-tpm",
+ "locket-web",
  "rust-embed",
  "rustix 1.1.7",
  "serde",
@@ -4212,6 +4213,21 @@ dependencies = [
 name = "locket-ipc"
 version = "3.2.9"
 dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "locket-mac"
+version = "3.2.9"
+dependencies = [
+ "locket-core",
+ "locket-web",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tracing",
+ "uuid",
  "zeroize",
 ]
 

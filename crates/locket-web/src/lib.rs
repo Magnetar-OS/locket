@@ -15,4 +15,4 @@ pub mod passkey;
 pub mod protocol;
 mod question;
 
-pub use question::Question;
+pub use question::{Question, display_safe};

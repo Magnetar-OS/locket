@@ -1,0 +1,37 @@
+[package]
+name = "locket-mac"
+description = "The engine of locket's macOS menu bar app, and the browser host that talks to it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# Not published: it is linked into the app in `macos/`, and means nothing
+# without it.
+publish = false
+
+# Nothing in here is macOS-only. It builds and is tested wherever the
+# workspace is; what needs a Mac is the Swift around it.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+# Not `locket-native-host`: that is locket-nmh's, and one target directory
+# holds both.
+name = "locket-mac-host"
+path = "src/bin/host.rs"
+
+[dependencies]
+locket-core.workspace = true
+locket-web.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

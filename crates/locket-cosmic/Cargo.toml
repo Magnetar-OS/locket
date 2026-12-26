@@ -43,6 +43,7 @@ ashpd = { version = "0.14.3", default-features = false, features = [
 locket-tpm = { workspace = true, optional = true }
 locket-fido = { workspace = true, optional = true }
 locket-secret.workspace = true
+locket-web.workspace = true
 locket-import.workspace = true
 zbus.workspace = true
 tokio.workspace = true

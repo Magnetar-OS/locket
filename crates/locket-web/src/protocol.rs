@@ -23,6 +23,7 @@
 //!   the passphrase is typed into locket's own window, never a web page.
 
 use crate::passkey::{CreateRequest, GetRequest, Outcome};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Cap on a single message, in either direction.
@@ -129,11 +130,14 @@ pub struct Match {
     pub url: String,
 }
 
-/// Read one framed message from `reader`.
+/// Read one framed message from `reader`: a [`Request`] from the browser, or
+/// a [`Response`] where a host passes requests on.
 ///
 /// Returns `Ok(None)` at clean EOF, which is how the browser says "the
 /// extension went away" and is not an error.
-pub fn read_message<R: std::io::Read>(reader: &mut R) -> Result<Option<Request>, Error> {
+pub fn read_message<M: DeserializeOwned>(
+    reader: &mut impl std::io::Read,
+) -> Result<Option<M>, Error> {
     let mut len = [0u8; 4];
     match reader.read_exact(&mut len) {
         Ok(()) => {}
@@ -155,9 +159,12 @@ pub fn read_message<R: std::io::Read>(reader: &mut R) -> Result<Option<Request>,
         .map_err(|e| Error::Malformed(e.to_string()))
 }
 
-/// Frame and write one response.
-pub fn write_message<W: std::io::Write>(writer: &mut W, response: &Response) -> Result<(), Error> {
-    let body = serde_json::to_vec(response).map_err(|e| Error::Malformed(e.to_string()))?;
+/// Frame and write one message.
+pub fn write_message(
+    writer: &mut impl std::io::Write,
+    message: &impl Serialize,
+) -> Result<(), Error> {
+    let body = serde_json::to_vec(message).map_err(|e| Error::Malformed(e.to_string()))?;
     if body.len() > MAX_MESSAGE_LEN {
         return Err(Error::TooLarge(body.len()));
     }
@@ -248,13 +255,16 @@ mod tests {
         framed.extend_from_slice(&(request.len() as u32).to_ne_bytes());
         framed.extend_from_slice(&request);
         let mut cursor = std::io::Cursor::new(framed);
-        assert_eq!(read_message(&mut cursor).unwrap(), Some(Request::Status));
+        assert_eq!(
+            read_message::<Request>(&mut cursor).unwrap(),
+            Some(Request::Status)
+        );
     }
 
     #[test]
     fn clean_eof_is_not_an_error() {
         let mut empty = std::io::Cursor::new(Vec::new());
-        assert_eq!(read_message(&mut empty).unwrap(), None);
+        assert_eq!(read_message::<Request>(&mut empty).unwrap(), None);
     }
 
     #[test]
@@ -262,7 +272,10 @@ mod tests {
         let mut buf = Vec::new();
         buf.extend_from_slice(&(MAX_MESSAGE_LEN as u32 + 1).to_ne_bytes());
         let mut cursor = std::io::Cursor::new(buf);
-        assert!(matches!(read_message(&mut cursor), Err(Error::TooLarge(_))));
+        assert!(matches!(
+            read_message::<Request>(&mut cursor),
+            Err(Error::TooLarge(_))
+        ));
     }
 
     #[test]
@@ -273,7 +286,7 @@ mod tests {
         buf.extend_from_slice(body);
         let mut cursor = std::io::Cursor::new(buf);
         assert!(matches!(
-            read_message(&mut cursor),
+            read_message::<Request>(&mut cursor),
             Err(Error::Malformed(_))
         ));
     }
