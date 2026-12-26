@@ -37,7 +37,9 @@ metainfo-dst := base-dir / 'share' / 'metainfo' / (APPID + '.metainfo.xml')
 icons-dst := base-dir / 'share' / 'icons' / 'hicolor'
 icon-svg-dst := icons-dst / 'scalable' / 'apps' / (APPID + '.svg')
 icon-symbolic-dst := icons-dst / 'symbolic' / 'apps' / (APPID + '-symbolic.svg')
-systemd-dst := base-dir / 'lib' / 'systemd' / 'user' / 'locket-daemon.service'
+systemd-dst := base-dir / 'lib' / 'systemd' / 'user'
+# The daemon, and the optional sync: neither is enabled by an install.
+systemd-units := 'locket-daemon.service locket-sync.service locket-sync.timer locket-sync.path'
 # xdg-desktop-portal only scans XDG_DATA_DIRS, so a portal backend genuinely
 # has to be system-wide — a copy under ~/.local/share is never found.
 portal-dst := base-dir / 'share' / 'xdg-desktop-portal' / 'portals' / 'locket.portal'
@@ -138,7 +140,9 @@ install:
         install -Dm0644 {{icon-dir}}/$size/apps/{{APPID}}.png \
             {{icons-dst}}/$size/apps/{{APPID}}.png; \
     done
-    install -Dm0644 res/locket-daemon.service {{systemd-dst}}
+    for unit in {{systemd-units}}; do \
+        install -Dm0644 res/$unit {{systemd-dst}}/$unit; \
+    done
     install -Dm0644 res/locket.portal {{portal-dst}}
     # A package cannot switch a user's keyring over or edit the login stack;
     # locket-setup does both, and in its packaged mode uses what is installed here.
@@ -168,7 +172,8 @@ uninstall:
     for size in {{icon-sizes}}; do \
         rm -f {{icons-dst}}/$size/apps/{{APPID}}.png; \
     done
-    rm -f {{systemd-dst}} {{portal-dst}}
+    for unit in {{systemd-units}}; do rm -f {{systemd-dst}}/$unit; done
+    rm -f {{portal-dst}}
     rm -rf {{jump-plugin-dst}}
     rm -f {{ bin-dst / 'locket-setup' }} {{ base-dir / 'share' / 'locket' / 'native-messaging-host.json.in' }}
 

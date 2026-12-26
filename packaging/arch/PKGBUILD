@@ -105,8 +105,10 @@ package() {
   install -Dm644 res/locket.portal \
     "$pkgdir/usr/share/xdg-desktop-portal/portals/locket.portal"
 
-  install -Dm644 res/locket-daemon.service \
-    "$pkgdir/usr/lib/systemd/user/locket-daemon.service"
+  # Sync is off until `locket-cli sync login`, and its units are not enabled.
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" \
+    res/locket-daemon.service \
+    res/locket-sync.service res/locket-sync.timer res/locket-sync.path
 
   install -Dm644 res/jump-plugin/manifest.toml \
     "$pkgdir/usr/share/jump/plugins/locket/manifest.toml"
