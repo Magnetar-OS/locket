@@ -1,0 +1,9 @@
+name = "Locket"
+description = "Copy a password from your vault"
+keyword = "pw"
+query = "./query.sh"
+activate = "./activate.sh"
+icon = "com.magnetaros.Locket"
+# Every item is two calls on the bus, so a large vault takes longer than a
+# launcher's default deadline.
+timeout_ms = 3000

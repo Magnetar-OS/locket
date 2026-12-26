@@ -188,3 +188,96 @@ async fn the_key_a_tpm_releases_unlocks_the_daemon() {
         "behind the PIN"
     );
 }
+
+/// Run a launcher command with a `PATH` holding only `bin`, so the clipboard
+/// it reaches is the test's and never this desktop's.
+async fn launcher(bus: &str, bin: &Path, args: &[&str]) -> Output {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_locket-cli"));
+    command
+        .arg("launcher")
+        .args(args)
+        .env_clear()
+        .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("XDG_CONFIG_HOME", bin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(30), command.output())
+        .await
+        .expect("the launcher command did not finish")
+        .unwrap()
+}
+
+/// A `wl-copy` that writes what it was given to `copied` and then, like the
+/// real one in the foreground, stays until it is stopped.
+fn fake_wl_copy(bin: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --help ] && exit 0\n/bin/cat > '{}/copied'\nexec /bin/sleep 20\n",
+        bin.display()
+    );
+    let path = bin.join("wl-copy");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The launcher lists labels, never a secret, and copies the one that was
+/// chosen for as long as the window's setting says.
+#[tokio::test]
+async fn the_launcher_lists_labels_and_copies_the_chosen_secret() {
+    use locket_core::model::{Item, ItemKind};
+    let daemon = Daemon::start().await;
+    {
+        let mut state = daemon.state.lock().await;
+        let vault = state.vault.as_mut().unwrap();
+        vault.add_item_default(Item::new(ItemKind::Login, "GitHub").with_secret("hunter2"));
+        vault.add_item_default(Item::new(ItemKind::Login, "Bank").with_secret("other"));
+        vault.save().unwrap();
+    }
+    locket_secret::service::sync_objects(daemon.server.object_server(), &daemon.state)
+        .await
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    fake_wl_copy(bin.path());
+    let settings = bin.path().join("cosmic/com.magnetaros.Locket/v1");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("clipboard_clear_seconds"), "1").unwrap();
+
+    let listed = launcher(daemon.bus.address(), bin.path(), &["query", "--", "git"]).await;
+    let text = String::from_utf8(listed.stdout).unwrap();
+    assert!(!text.contains("hunter2"), "a secret reached the launcher");
+    let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(rows["items"].as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(rows["items"][0]["title"], "GitHub");
+
+    let path = rows["items"][0]["arg"].as_str().unwrap();
+    let started = Instant::now();
+    let copied = launcher(daemon.bus.address(), bin.path(), &["activate", "--", path]).await;
+    assert!(copied.status.success(), "{}", stderr(&copied));
+    assert_eq!(
+        std::fs::read_to_string(bin.path().join("copied")).unwrap(),
+        "hunter2"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the secret stayed on the clipboard past its time"
+    );
+}
+
+/// A locked vault must not look like one that holds nothing.
+#[tokio::test]
+async fn the_launcher_says_a_locked_vault_is_locked() {
+    let daemon = Daemon::start().await;
+    daemon
+        .state
+        .lock()
+        .await
+        .lock_vault(locket_secret::service::LockReason::Request);
+    let bin = tempfile::tempdir().unwrap();
+    let listed = launcher(daemon.bus.address(), bin.path(), &["query", "--", "x"]).await;
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["items"][0]["arg"], "unlock");
+}

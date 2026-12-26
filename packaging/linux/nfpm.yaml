@@ -32,12 +32,16 @@ overrides:
       - libtss2-esys-3.0.2-0
       - libpam0g
       - libudev1
+    suggests:
+      - wl-clipboard
   rpm:
     depends:
       - libxkbcommon
       - tpm2-tss
       - pam
       - systemd-libs
+    suggests:
+      - wl-clipboard
   archlinux:
     depends:
       - libxkbcommon

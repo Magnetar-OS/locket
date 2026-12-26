@@ -11,6 +11,8 @@
 
 #![forbid(unsafe_code)]
 
+mod launcher;
+
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -56,6 +58,10 @@ struct Args {
 enum Command {
     /// Create a new vault.
     Init,
+    /// What the Jump launcher plugin runs. Asks the running daemon; never
+    /// opens the vault file.
+    #[command(subcommand, hide = true)]
+    Launcher(LauncherCommand),
     /// List items, optionally filtered.
     List {
         /// Substring match on label, tags and non-secret fields.
@@ -490,8 +496,28 @@ enum AttachCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum LauncherCommand {
+    /// Print the rows matching this text, as JSON.
+    Query {
+        #[arg(default_value = "")]
+        text: String,
+    },
+    /// Act on a chosen row.
+    Activate { arg: String },
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
+
+    if let Command::Launcher(command) = &args.command {
+        return tokio::runtime::Runtime::new()?.block_on(async {
+            match command {
+                LauncherCommand::Query { text } => launcher::query(text).await,
+                LauncherCommand::Activate { arg } => launcher::activate(arg).await,
+            }
+        });
+    }
 
     // Generation needs no vault, so handle it before asking for a passphrase.
     if let Command::Generate { length, no_symbols } = &args.command {
@@ -595,7 +621,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     match args.command {
-        Command::Generate { .. } => unreachable!("handled above"),
+        Command::Generate { .. } | Command::Launcher(_) => unreachable!("handled above"),
 
         Command::Init => {
             if path.exists() {

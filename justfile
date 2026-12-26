@@ -41,6 +41,7 @@ systemd-dst := base-dir / 'lib' / 'systemd' / 'user' / 'locket-daemon.service'
 # xdg-desktop-portal only scans XDG_DATA_DIRS, so a portal backend genuinely
 # has to be system-wide — a copy under ~/.local/share is never found.
 portal-dst := base-dir / 'share' / 'xdg-desktop-portal' / 'portals' / 'locket.portal'
+jump-plugin-dst := base-dir / 'share' / 'jump' / 'plugins' / 'locket'
 # Where PAM modules live differs by distribution; `pam-dir` is overridable for
 # Debian's `/usr/lib/<triplet>/security`.
 pam-dir := base-dir / 'lib' / 'security'
@@ -143,6 +144,10 @@ install:
     # locket-setup does both, and in its packaged mode uses what is installed here.
     install -Dm0755 scripts/locket-setup {{ bin-dst / 'locket-setup' }}
     install -Dm0644 res/native-messaging-host.json.in {{ base-dir / 'share' / 'locket' / 'native-messaging-host.json.in' }}
+    # Found by Jump on XDG_DATA_DIRS; inert without it.
+    install -Dm0644 res/jump-plugin/manifest.toml {{ jump-plugin-dst / 'manifest.toml' }}
+    install -Dm0755 res/jump-plugin/query.sh {{ jump-plugin-dst / 'query.sh' }}
+    install -Dm0755 res/jump-plugin/activate.sh {{ jump-plugin-dst / 'activate.sh' }}
     # Both are caches and neither notices a new file on its own; "Open With"
     # reads the first. Only poked on a live install — a staged tree
     # (rootdir set) belongs to a package manager with hooks of its own.
@@ -164,6 +169,7 @@ uninstall:
         rm -f {{icons-dst}}/$size/apps/{{APPID}}.png; \
     done
     rm -f {{systemd-dst}} {{portal-dst}}
+    rm -rf {{jump-plugin-dst}}
     rm -f {{ bin-dst / 'locket-setup' }} {{ base-dir / 'share' / 'locket' / 'native-messaging-host.json.in' }}
 
 # Vendor dependencies locally

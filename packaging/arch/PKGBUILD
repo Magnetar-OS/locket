@@ -29,6 +29,7 @@ makedepends=('cargo' 'git' 'pkgconf')
 optdepends=(
   'xdg-desktop-portal: per-application secrets for sandboxed Flatpak apps'
   'sqlite: reading gcloud credentials during import'
+  'wl-clipboard: copying a password from the Jump launcher'
   'gnupg: reading a pass (password-store) tree during import'
 )
 provides=('locket')
@@ -106,6 +107,11 @@ package() {
 
   install -Dm644 res/locket-daemon.service \
     "$pkgdir/usr/lib/systemd/user/locket-daemon.service"
+
+  install -Dm644 res/jump-plugin/manifest.toml \
+    "$pkgdir/usr/share/jump/plugins/locket/manifest.toml"
+  install -Dm755 -t "$pkgdir/usr/share/jump/plugins/locket" \
+    res/jump-plugin/query.sh res/jump-plugin/activate.sh
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"

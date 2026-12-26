@@ -4,6 +4,13 @@ Notable changes, in the format of [Keep a Changelog](https://keepachangelog.com/
 
 ## [Unreleased]
 
+### Added
+
+- A plugin for the Jump launcher: `pw` and part of a name lists matching
+  items, and Enter copies the password, which leaves the clipboard after the
+  time set in the window. A locked vault shows one "Unlock Locket" row. Needs
+  `wl-clipboard`.
+
 ## [3.2.9] - 2026-12-26
 
 ### Changed

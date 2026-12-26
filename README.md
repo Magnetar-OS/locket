@@ -1026,6 +1026,21 @@ the other unlocked. Set `COSMIC_SINGLE_INSTANCE=0` to opt out — needed if you
 want two vaults side by side with `LOCKET_VAULT`, since the hand-off carries
 no arguments.
 
+## From the launcher
+
+In [Jump](https://github.com/Magnetar-OS/jump), `pw` followed by part of a name
+lists matching items; Enter copies the password. The package installs the
+plugin in `/usr/share/jump/plugins/locket`, and the keyword can be changed in
+Jump's settings.
+
+The launcher is given labels and usernames, never a secret. The one you choose
+goes straight from the daemon to `wl-copy` (from `wl-clipboard`), marked
+sensitive so clipboard managers do not keep it, and is taken off again after
+the window's "Clear copied secrets" time — unless you have copied something
+else since, which is left alone. A locked vault answers with one row that opens
+the unlock dialog. One-time codes are not offered: they are not visible over
+the Secret Service, by design.
+
 ## When the vault locks
 
 Locking is the whole security story of a session daemon, so it happens on more
