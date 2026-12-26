@@ -10,8 +10,8 @@ scope — local encrypted vault, SSH agent, browser extension, TOTP, hardware
 keys, CLI, Secret Service — and the feature-richest, so parity with it is a
 meaningful claim where parity with a simpler app would not be. Bitwarden and
 1Password serve as UX references in places, not as feature targets: their
-defining feature is a sync service, and Locket deliberately has none (see
-[Non-goals](#non-goals)).
+defining feature is a hosted sync service, and Locket deliberately has none
+(see [Non-goals](#non-goals)).
 
 Nothing here carries a date. Milestones are ordered by dependency and by risk:
 vault-format changes first, because everything else builds on them and because
@@ -312,11 +312,12 @@ secret store.
 
 ## Non-goals
 
-- **A sync service.** The vault is a file; nonce design already assumes file
-  sync (Syncthing, a git repo), and milestone 1's merge makes it safe.
-  Running servers is a different product.
+- **A hosted sync service.** The vault is a file; nonce design already assumes
+  file sync (Syncthing, a git repo), and milestone 1's merge makes it safe.
+  `sync-server/` is for people to deploy on an account of their own. Running it
+  for others is a different product.
 - **Telemetry of any kind.** The only network features in this roadmap —
-  HIBP, favicon fetching if it ever comes — are opt-in and individually
+  HIBP, sync, favicon fetching if it ever comes — are opt-in and individually
   labelled.
 - **X11.** Wayland-native via libcosmic. Anything reaching Locket over the
   network of protocols above it (Secret Service, portal, PAM, agent) is

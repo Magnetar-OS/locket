@@ -11,6 +11,9 @@ MDN suggests declaring both keys in one manifest. Chrome 151 warns on that
 (`'background.scripts' requires manifest version of 2 or lower`) and shows the
 extension with a warning banner, so they are kept apart.
 
+On a Mac, install [the menu bar app](../macos/README.md) and use its **Set Up
+Browsers…** in place of `scripts/locket-setup` below.
+
 ## Chrome / Chromium / Brave
 
 1. `chrome://extensions` → enable **Developer mode** → **Load unpacked** →

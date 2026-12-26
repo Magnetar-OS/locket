@@ -39,7 +39,9 @@ Anything that lets code or a person reach secrets they should not:
   after the vault has been locked;
 * the PAM module affecting the authentication decision, or leaking a token;
 * a local process escalating through the unlock socket, the agent socket or
-  `org.locket.Manager1`.
+  `org.locket.Manager1`;
+* a sync server, or one of its accounts, reading or changing what is in a vault,
+  or reaching another account's file.
 
 ## What is out of scope
 

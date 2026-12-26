@@ -104,7 +104,7 @@ the editor lets you set it per field rather than guessing from the name.
   year, and expiring items — offline. Checking against Have I Been Pwned is
   a separate button that says exactly what leaves the machine: five hex
   characters of each secret's SHA-1, by k-anonymity range, from the one
-  crate in the workspace allowed to touch the network.
+  crate besides sync's that is allowed to touch the network.
 - **The passphrase changes from the Security screen** — current passphrase
   required first, Argon2id cost selectable — and `locket-cli passwd
   --rederive-only` re-wraps at new parameters without changing what you
@@ -135,7 +135,9 @@ you find out which of the two you are in, since it reports the actual owner of
 ```
 crates/
   locket-core     vault format, Argon2id + XChaCha20-Poly1305, item model, health  (no I/O, no D-Bus, no UI)
-  locket-hibp     Have I Been Pwned range queries — the only crate that touches the network
+  locket-hibp     Have I Been Pwned range queries — with locket-sync, the only crates that touch the network
+  locket-sync     keeps the vault in step through a sync server, when signed in to one
+  locket-web      what a browser may have: site matching, saved logins, passkeys
   locket-secret   org.freedesktop.secrets + org.freedesktop.impl.portal.Secret, quick lookup
   locket-daemon   locketd — owns the unlocked vault, serves D-Bus and the agent
   locket-agent    SSH agent protocol, including security-key (`sk-`) signing
@@ -148,7 +150,10 @@ crates/
   locket-ipc      the unlock-socket protocol (no deps; linked into PAM)
   locket-pam      pam_locket.so — unlocks the vault at login
   locket-nmh      native messaging host for the browser extension
+  locket-mac      the vault and the browser's socket for the macOS app
 extension/         the browser extension itself (Chrome/Firefox, MV3)
+macos/             the macOS menu bar app (Swift)
+sync-server/       the sync server: a Cloudflare Worker on R2 and D1
 res/               desktop entries, metainfo, systemd unit, .portal file, PAM notes
 scripts/           locket-setup (install/uninstall/status) and the keyring re-import
 justfile           build, install and metadata checks — the packager's path
@@ -1116,6 +1121,47 @@ not an exotic one. Saving is done under an advisory lock on a sibling
 A conflict that survives all that loses one write and says so. It does not
 silently discard the other side's, which is what the previous arrangement did
 every time the two processes were both open.
+
+## Several machines
+
+A vault is one sealed file, and two copies of it that both changed merge: by
+item, the newer edit winning and the other going to that item's history. Both
+ways of moving it end in that merge.
+
+**Through a sync server you run.** [sync-server/](sync-server/README.md) is a
+Cloudflare Worker that keeps the file in R2. Then, on each machine:
+
+```sh
+locket-cli sync login https://locket-sync.<you>.workers.dev
+systemctl --user enable --now locket-sync.timer locket-sync.path
+```
+
+`login` prints a page and a code; you approve the code there. The units sync
+every three minutes and whenever the vault changes. `locket-cli sync run` does
+it once, and `logout` stops it. A machine with no vault gets the server's.
+
+`locket-cli` moves the sealed file and never has its key; `locketd` does the
+merging, and has no network code. While the vault is locked, a change waits for
+it to be unlocked. Being synced does not count as using the vault, so it still
+locks itself.
+
+**Through Syncthing, or anything that syncs a folder.** Share
+`~/.local/share/locket`. When both sides changed, it leaves a `.sync-conflict`
+file; the macOS app merges that when it unlocks, and on Linux the window offers
+to.
+
+What carries over, and what does not:
+
+* A changed passphrase does, so the new one opens the vault everywhere.
+* TPM and security-key factors do not. Removing one here does not remove it
+  from another machine's copy.
+* Trash you empty by hand comes back if another machine still has it, until its
+  retention window ends there.
+* An attachment on the losing side of a conflict is dropped, and the merge says
+  so.
+
+**A Mac** runs [the menu bar app](macos/README.md): unlocking, filling, saving
+and passkeys through the same browser extension, and either kind of sync.
 
 ## Managing unlock factors
 

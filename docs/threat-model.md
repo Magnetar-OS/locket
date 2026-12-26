@@ -1,6 +1,6 @@
 # Threat model
 
-**October 2026 · vault format 4**
+**December 2026 · vault format 4**
 
 What each piece of locket trusts, what can reach it, and what an attacker in
 each position can and cannot do. Written to be the document an external
@@ -36,6 +36,9 @@ model underneath it.
 | Secret portal backend | via the daemon | `xdg-desktop-portal` to name the app id | sandboxed applications |
 | `locket-native-host` | **no** | nothing — treats the extension as hostile; a person's "Allow" in locket's own dialog gates every password | the browser, one process per connection |
 | Browser extension | no | nothing it is given | every page you visit |
+| `locket-cli sync` | **no** | the sync server's certificate, and nothing it sends: what comes back is a file `locketd` opens with its own key or refuses | its timer, or a terminal |
+| Sync server | **no** | its account's session tokens | anyone on the internet |
+| Locket.app (macOS) | **yes**, while unlocked | the vault file; the person's answer in its own dialogs | the browser, through a socket in a 0700 folder, and any process running as you |
 | `locket-applet` | no | nothing — an ordinary Secret Service client | the panel |
 
 The shape to notice: **the daemon holds the key for the session, and the
@@ -245,13 +248,53 @@ deleted over the bus, not from being read).
 
 ### F. Someone on the network
 
-Only one thing reaches the network, only when asked: the Have I Been Pwned
+Two things reach the network, each only once turned on. The Have I Been Pwned
 check sends the first five hex characters of a secret's SHA-1 — twenty bits,
 one of about a million prefixes, each shared by some two thousand of the
 breached passwords the service knows (measured September 2026) and by one in
 a million of every password there could be — over HTTPS, with response
 padding requested. The password, and its full hash, do not leave
-the machine. Everything else in locket is local.
+the machine.
+
+The other is sync, described next. Everything else in locket is local.
+
+### G. The sync server, or whoever gets into it
+
+Nothing is sent until somebody signs in to a server they name. The server then
+has what position A has: the sealed file, the plaintext collection names and
+key slots, and as many guesses at the passphrase as they can pay for. It also
+sees when each machine syncs, from where, and how the file's size changes. **A
+passphrase good enough for a stolen disk is the minimum here.** The account's
+password is separate, and must not be the vault's passphrase.
+
+**Cannot** change or add an item, or plant a passphrase of its own: a copy not
+sealed with this vault's key is refused, and the slots are covered by it.
+
+**Cannot** undo anything by sending an old copy. Machines never adopt the
+server's file; they merge it, and the newer edit wins. Tested, for items and
+for the passphrase.
+
+**Can** hold copies back, delete the file, or give a machine that has no vault
+yet an old one or a different one. A new machine should show what you expect
+before you rely on it.
+
+**Can** keep old copies. A passphrase you change protects what is written from
+then on; a copy taken earlier still opens with the old one.
+
+Somebody who gets an account's session token, or talks you into approving their
+code on the server's page, gets the sealed file and can replace it. The page
+therefore says to approve only a code your own machine is showing.
+Tokens are kept in `~/.config/locket/sync.json`, readable by you only, end
+after 90 days without a sync, and end at once on `sync logout`.
+
+### H. Another program on the Mac
+
+macOS does not stop one of your programs from reading another's files, and the
+app's socket answers any process running as you, as `locketd`'s bus does. Each
+password, passkey and save still needs a click in Locket's own dialog. The app
+is built with the hardened runtime, which refuses other programs that try to
+read its memory; that has not been tested against an attacker. It has no
+Touch ID, and the key is not in the Secure Enclave.
 
 ## Deliberate exposures
 
